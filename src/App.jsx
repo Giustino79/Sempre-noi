@@ -63,6 +63,7 @@ const safeSetStorageLeagues = (leaguesList) => {
   try {
     const lightLeagues = (leaguesList || []).map(l => ({
       ...l,
+      feed: (l.feed || []).filter(item => item && !item.inVarCloud),
       history: (l.history || []).map(h => (h && h.photoUrl ? { ...h, hasPhoto: true, photoUrl: null } : h))
     }));
     localStorage.setItem('sempre_noi_leagues_v3', JSON.stringify(lightLeagues));
@@ -1719,6 +1720,9 @@ const syncVersionRef = useRef(0);
   const isFetchingCloudRef = useRef(false);
   const isSettlingRef = useRef(false);
   const isSubmittingBeerRef = useRef(false);
+  const varActionInFlightRef = useRef(new Set());
+  const isBeerAlreadyJudged = (historyList, beerId) =>
+    (historyList || []).some(h => h && (h.id === beerId || h.photoId === beerId || String(h.id || '').startsWith(`pen_var_${beerId}_`)));
   const [hasSyncedCloud, setHasSyncedCloud] = useState(!cleanDbUrl);
 
   const saveVarBeerToCloud = async (leagueId, beerObj) => {
@@ -1745,12 +1749,18 @@ const syncVersionRef = useRef(0);
   };
 
   const deleteVarBeerFromCloud = async (leagueId, beerId) => {
-    if (!cleanDbUrl || !leagueId || !beerId) return;
+    if (!cleanDbUrl || !leagueId || !beerId) return false;
     syncVersionRef.current += 1;
     activeWritesRef.current += 1;
     try {
-      await fetch(`${cleanDbUrl}/varFeed/${leagueId}/${beerId}.json`, { method: 'DELETE' });
-    } catch (e) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(`${cleanDbUrl}/varFeed/${leagueId}/${beerId}.json`, { method: 'DELETE' });
+          if (res.ok) return true;
+        } catch (e) {}
+        if (attempt < 2) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+      }
+      return false;
     } finally {
       activeWritesRef.current = Math.max(0, activeWritesRef.current - 1);
     }
@@ -1799,7 +1809,7 @@ const syncVersionRef = useRef(0);
         fetch(`${cleanDbUrl}/leagues/${leagueId}.json`),
         fetch(`${cleanDbUrl}/varFeed/${leagueId}.json`)
       ]);
-      if (!res.ok) return null;
+      if (!res.ok || !varRes.ok) return null;
 
       const cloudLeague = await res.json();
       const cloudVarObj = varRes.ok ? await varRes.json() : null;
@@ -1883,7 +1893,7 @@ const syncVersionRef = useRef(0);
         .filter(l => l && l.id && !l.deleted)
         .map(l => {
           const cloudVarItems = Object.values((varFeedData && varFeedData[l.id]) || {})
-            .filter(item => item && item.id)
+            .filter(item => item && item.id && !isBeerAlreadyJudged(l.history, item.id))
             .map(item => ({
               ...item,
               inVarCloud: true,
@@ -3513,12 +3523,18 @@ const handleSpinMission = (forcedMissionId = null) => {
       return showToast('⚠️ Fai parte di questo brindisi: devono confermare 2 amici esterni!', 'warning');
     }
     if ((target.approvals || []).includes(currentUser.id)) return;
-
+    if (varActionInFlightRef.current.has(beerId)) return;
+ varActionInFlightRef.current.add(beerId);
+ try {
     let outcome = null;
 
     const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
       const freshTarget = (freshLeague.feed || []).find(item => item.id === beerId);
       if (!freshTarget) return null;
+      if (isBeerAlreadyJudged(freshLeague.history, beerId)) {
+     if (freshTarget.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerId);
+     return null;
+   }
       if ((freshTarget.approvals || []).includes(currentUser.id)) return null;
 
       const newApprovals = [...(freshTarget.approvals || []), currentUser.id];
@@ -3682,6 +3698,9 @@ const handleSpinMission = (forcedMissionId = null) => {
     } else {
       showToast('✅ 1ª Conferma registrata (1/2)!', 'success');
     }
+    } finally {
+   varActionInFlightRef.current.delete(beerId);
+ }
   };
 
   // --- SALA VAR: IL PROPRIETARIO RITIRA/CANCELLA LA PROPRIA FOTO CARICATA PER ERRORE ---
@@ -3775,12 +3794,18 @@ const handleSpinMission = (forcedMissionId = null) => {
     const opt = VAR_PENALTY_OPTIONS.find(o => o.id === selectedPenaltyId) || VAR_PENALTY_OPTIONS[1];
     const malus = Number(opt.penaltyPts);
     setVarModalBeer(null);
-
+if (varActionInFlightRef.current.has(targetBeerId)) return;
+ varActionInFlightRef.current.add(targetBeerId);
+ try {
     let outcome = null;
 
     const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
       const freshTarget = (freshLeague.feed || []).find(item => item.id === targetBeerId);
       if (!freshTarget) return null;
+      if (isBeerAlreadyJudged(freshLeague.history, targetBeerId)) {
+     if (freshTarget.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, targetBeerId);
+     return null;
+   }
       if ((freshTarget.varVotes || []).some(v => v.voterId === currentUser.id)) return null;
       if ((freshTarget.approvals || []).includes(currentUser.id)) return null;
 
@@ -3860,6 +3885,9 @@ const handleSpinMission = (forcedMissionId = null) => {
     } else {
       showToast(`🖥️ 1ª Segnalazione VAR (1/2) per -${malus} pt!`, 'warning');
     }
+    } finally {
+   varActionInFlightRef.current.delete(targetBeerId);
+ }
   };
 
   const sortedMembers = useMemo(() => [...(activeLeague?.members || [])].sort((a, b) => b.points - a.points), [activeLeague]);
