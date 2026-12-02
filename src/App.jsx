@@ -1971,7 +1971,9 @@ const syncVersionRef = useRef(0);
   useEffect(() => {
     if (!cleanDbUrl) return;
     fetchAllLeaguesFromCloud();
-    const interval = setInterval(fetchAllLeaguesFromCloud, 3000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchAllLeaguesFromCloud();
+    }, 6000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') fetchAllLeaguesFromCloud();
     };
@@ -2117,13 +2119,17 @@ const syncVersionRef = useRef(0);
     if (activeLeagueId === targetId) setActiveLeagueId(null);
     setLeagueToDelete(null);
 
-    if (cleanDbUrl) {
+  if (cleanDbUrl) {
       try {
-        await fetch(`${cleanDbUrl}/leagues/${targetId}.json`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: targetId, deleted: true })
-        });
+        await Promise.all([
+          fetch(`${cleanDbUrl}/leagues/${targetId}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: targetId, deleted: true })
+          }),
+          fetch(`${cleanDbUrl}/varFeed/${targetId}.json`, { method: 'DELETE' }),
+          fetch(`${cleanDbUrl}/albums/${targetId}.json`, { method: 'DELETE' })
+        ]);
       } catch (e) {}
     }
     showToast(`🗑️ Lega "${targetName}" eliminata definitivamente.`, 'warning');
@@ -2184,10 +2190,14 @@ const syncVersionRef = useRef(0);
     }
 
     if (targetLeague) {
-      const isAlready = targetLeague.members.some(m => m.id === currentUser.id);
-      const updated = isAlready ? targetLeague : { ...targetLeague, members: [...targetLeague.members, newMemberObj] };
-      setLeagues(prev => prev.map(l => l.id.toUpperCase() === cleanCode ? updated : l));
-      await pushLeagueToCloud(updated);
+      const updated = await updateLeagueSafelyOnCloud(targetLeague.id, (freshLeague) => {
+        const isAlready = (freshLeague.members || []).some(m => m.id === currentUser.id);
+        return isAlready ? freshLeague : { ...freshLeague, members: [...(freshLeague.members || []), newMemberObj] };
+      }) || targetLeague;
+      setLeagues(prev => prev.some(l => l.id.toUpperCase() === cleanCode)
+        ? prev.map(l => l.id.toUpperCase() === cleanCode ? updated : l)
+        : [updated, ...prev]
+      );
       setActiveLeagueId(updated.id);
       setShowJoinLeagueModal(false);
       showToast(`🎉 Sei entrato nella lega "${updated.name}"!`, 'success');
@@ -2263,7 +2273,7 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
     setShowEditNameModal(true);
   };
 
-  const handleUpdateUsername = async (e) => {
+const handleUpdateUsername = async (e) => {
     e.preventDefault();
     const cleanNewName = editNicknameValue.trim();
     if (!cleanNewName) return showToast('Inserisci un soprannome valido!', 'danger');
@@ -2277,82 +2287,82 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
       password: currentUser.password || ''
     }));
 
-    const updatedLeagues = leagues.map(l => {
-      const isMember = (l.members || []).some(m => m.id === currentUser.id);
-      if (!isMember) return l;
-      const updatedL = {
-        ...l,
-        members: (l.members || []).map(m => m.id === currentUser.id ? { ...m, name: cleanNewName } : m),
-        feed: (l.feed || []).map(item => item.playerId === currentUser.id ? { ...item, playerName: cleanNewName } : item),
-        history: (l.history || []).map(h => h.playerId === currentUser.id ? { ...h, playerName: cleanNewName } : h)
-      };
-      pushLeagueToCloud(updatedL);
-      return updatedL;
-    });
+    const memberLeagueIds = leagues
+      .filter(l => (l.members || []).some(m => m.id === currentUser.id))
+      .map(l => l.id);
 
-    setLeagues(updatedLeagues);
+    await Promise.all(
+      memberLeagueIds.map(lId =>
+        updateLeagueSafelyOnCloud(lId, (freshLeague) => ({
+          ...freshLeague,
+          members: (freshLeague.members || []).map(m => m.id === currentUser.id ? { ...m, name: cleanNewName } : m),
+          feed: (freshLeague.feed || []).map(item => item.playerId === currentUser.id ? { ...item, playerName: cleanNewName } : item),
+          history: (freshLeague.history || []).map(h => h.playerId === currentUser.id ? { ...h, playerName: cleanNewName } : h)
+        }))
+      )
+    );
+
     setShowEditNameModal(false);
     showToast(`✏️ Soprannome aggiornato in "${cleanNewName}"!`, 'success');
   };
+
   const handleGodEditMember = (memberId, action) => {
     if (!activeLeagueId) return;
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        members: (l.members || []).map(m => {
-          if (m.id !== memberId) return m;
-          const nextPts = action.pointsDelta ? Number((m.points + action.pointsDelta).toFixed(1)) : m.points;
-          const nextCaps = action.goldCapsDelta ? Math.max(0, (m.goldCaps || 0) + action.goldCapsDelta) : (m.goldCaps || 0);
-          const nextBeers = action.beersDelta ? Math.max(0, (m.beers || 0) + action.beersDelta) : (m.beers || 0);
-          const baseLiters = m.liters ?? ((m.beers || 0) * 0.5);
-          const nextLiters = action.litersDelta ? Math.max(0, Number((baseLiters + action.litersDelta).toFixed(2))) : baseLiters;
-          const hasCanNow = Boolean(m.rumenoUntil && Number(m.rumenoUntil) > Date.now());
-          const nextRumeno = action.toggleCan ? (hasCanNow ? null : Date.now() + 24 * 3600000) : m.rumenoUntil;
-          const hasStreakOverride = typeof action.setStreak === 'number';
+    updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+      ...freshLeague,
+      members: (freshLeague.members || []).map(m => {
+        if (m.id !== memberId) return m;
+        const nextPts = action.pointsDelta ? Number((m.points + action.pointsDelta).toFixed(1)) : m.points;
+        const nextCaps = action.goldCapsDelta ? Math.max(0, (m.goldCaps || 0) + action.goldCapsDelta) : (m.goldCaps || 0);
+        const nextBeers = action.beersDelta ? Math.max(0, (m.beers || 0) + action.beersDelta) : (m.beers || 0);
+        const baseLiters = m.liters ?? ((m.beers || 0) * 0.5);
+        const nextLiters = action.litersDelta ? Math.max(0, Number((baseLiters + action.litersDelta).toFixed(2))) : baseLiters;
+        const hasCanNow = Boolean(m.rumenoUntil && Number(m.rumenoUntil) > Date.now());
+        const nextRumeno = action.toggleCan ? (hasCanNow ? null : Date.now() + 24 * 3600000) : m.rumenoUntil;
+        const hasStreakOverride = typeof action.setStreak === 'number';
 
-          return {
-            ...m,
-            points: nextPts,
-            goldCaps: nextCaps,
-            beers: nextBeers,
-            liters: nextLiters,
-            rumenoUntil: nextRumeno,
-            dailyCount: hasStreakOverride ? action.setStreak : (m.dailyCount || 0),
-            lastDrinkAtMs: hasStreakOverride ? (action.setStreak > 0 ? Date.now() : null) : m.lastDrinkAtMs,
-            yellowCards: action.resetCards ? 0 : (m.yellowCards || 0),
-            simulations: action.resetCards ? 0 : (m.simulations || 0),
-            redCards: action.resetCards ? 0 : (m.redCards || 0)
-          };
-        })
-      };
-      pushLeagueToCloud(updated);
-      return updated;
+        return {
+          ...m,
+          points: nextPts,
+          goldCaps: nextCaps,
+          beers: nextBeers,
+          liters: nextLiters,
+          rumenoUntil: nextRumeno,
+          dailyCount: hasStreakOverride ? action.setStreak : (m.dailyCount || 0),
+          lastDrinkAtMs: hasStreakOverride ? (action.setStreak > 0 ? Date.now() : null) : m.lastDrinkAtMs,
+          yellowCards: action.resetCards ? 0 : (m.yellowCards || 0),
+          simulations: action.resetCards ? 0 : (m.simulations || 0),
+          redCards: action.resetCards ? 0 : (m.redCards || 0)
+        };
+      })
     }));
   };
 
-  const handleToggleChioscoItem = (itemObj) => {
+  const handleToggleChioscoItem = async (itemObj) => {
     if (!activeLeagueId || !currentUser) return;
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        members: (l.members || []).map(m => {
-          if (m.id !== currentUser.id) return m;
-          const currentOwned = m.ownedItems || [];
-          const exists = currentOwned.some(x => (typeof x === 'string' ? x === itemObj.id : x?.id === itemObj.id));
-          const nextOwned = exists
-            ? currentOwned.filter(x => (typeof x === 'string' ? x !== itemObj.id : x?.id !== itemObj.id))
-            : [...currentOwned, { id: itemObj.id, name: itemObj.name, rarity: itemObj.rarity }];
-          showToast(exists ? `🗑️ "${itemObj.name}" rimosso dai tuoi averi` : `⚡ "${itemObj.name}" aggiunto gratis ai tuoi averi!`, 'success');
-          return { ...m, ownedItems: nextOwned };
-        })
-      };
-      pushLeagueToCloud(updated);
-      return updated;
+    let wasRemoved = false;
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+      ...freshLeague,
+      members: (freshLeague.members || []).map(m => {
+        if (m.id !== currentUser.id) return m;
+        const currentOwned = m.ownedItems || [];
+        const exists = currentOwned.some(x => (typeof x === 'string' ? x === itemObj.id : x?.id === itemObj.id));
+        wasRemoved = exists;
+        const nextOwned = exists
+          ? currentOwned.filter(x => (typeof x === 'string' ? x !== itemObj.id : x?.id !== itemObj.id))
+          : [...currentOwned, { id: itemObj.id, name: itemObj.name, rarity: itemObj.rarity }];
+        return { ...m, ownedItems: nextOwned };
+      })
     }));
+    if (saved) {
+      showToast(
+        wasRemoved ? `🗑️ "${itemObj.name}" rimosso dai tuoi averi` : `⚡ "${itemObj.name}" aggiunto gratis ai tuoi averi!`,
+        'success'
+      );
+    }
   };
-// --- GESTIONE SFIDE MINIGIOCHI SISAL (MAX 2 A SETTIMANA • POSTA: 1 BIRRA OFFERTA) ---
+
+  // --- GESTIONE SFIDE MINIGIOCHI SISAL (MAX 2 A SETTIMANA • POSTA: 1 BIRRA OFFERTA) ---
   const SISAL_MAX_WEEKLY_CHALLENGES = 2;
 
   const getSisalWeeklyCount = (member, weekKey = currentWeekKey) => {
@@ -2377,7 +2387,6 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
     const challengerWins = isSpeedGame ? cNum < oNum : cNum > oNum;
     const winnerId = challengerWins ? challenge.challengerId : challenge.opponentId;
     const loserId = challengerWins ? challenge.opponentId : challenge.challengerId;
-    const winnerScore = challengerWins ? cNum : oNum;
 
     const isRareDoubleBeer =
       challenge.gameType === 'slot_dima' &&
@@ -2393,7 +2402,8 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
 
   const handleCreateSisalChallenge = ({ opponentId, gameType }) => {
     if (!activeLeagueId || !currentUser || !myMemberProfile) return null;
-    const usedThisWeek = getSisalWeeklyCount(myMemberProfile, currentWeekKey);
+    const weekKeyNow = getCurrentWeekKey();
+    const usedThisWeek = getSisalWeeklyCount(myMemberProfile, weekKeyNow);
     if (usedThisWeek >= SISAL_MAX_WEEKLY_CHALLENGES && !isGodMode) {
       showToast('🔒 Hai già usato le 2 sfide SISAL disponibili questa settimana!', 'warning');
       return null;
@@ -2406,11 +2416,11 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
     }
 
     const nowMs = Date.now();
-    const challengeId = 'sisal_' + nowMs;
+    const challengeId = 'sisal_' + nowMs + '_' + Math.random().toString(36).slice(2, 5);
     const newChallenge = {
       id: challengeId,
       leagueId: activeLeagueId,
-      weekKey: currentWeekKey,
+      weekKey: weekKeyNow,
       gameType,
       challengerId: currentUser.id,
       challengerName: currentUser.username,
@@ -2426,168 +2436,172 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
       expiresAtMs: nowMs + 48 * 60 * 60 * 1000
     };
 
-    const currentLeague = leagues.find(l => l.id === activeLeagueId);
-    if (!currentLeague) return null;
-
-    const updatedLeague = {
-      ...currentLeague,
-      sisalChallenges: [newChallenge, ...(currentLeague.sisalChallenges || [])],
-      members: (currentLeague.members || []).map(m => {
-        if (m.id !== currentUser.id) return m;
-        const prevCnt = getSisalWeeklyCount(m, currentWeekKey);
-        return {
-          ...m,
-          sisalWeekKey: currentWeekKey,
-          sisalWeekCount: prevCnt + 1
-        };
-      })
+    const applyCreate = (lg) => {
+      if ((lg.sisalChallenges || []).some(c => c.id === challengeId)) return lg;
+      return {
+        ...lg,
+        sisalChallenges: [newChallenge, ...(lg.sisalChallenges || [])],
+        members: (lg.members || []).map(m => {
+          if (m.id !== currentUser.id) return m;
+          const prevCnt = getSisalWeeklyCount(m, weekKeyNow);
+          return {
+            ...m,
+            sisalWeekKey: weekKeyNow,
+            sisalWeekCount: prevCnt + 1
+          };
+        })
+      };
     };
 
-    setLeagues(prev => prev.map(l => (l.id === activeLeagueId ? updatedLeague : l)));
-    pushLeagueToCloud(updatedLeague);
+    setLeagues(prev => prev.map(l => (l.id === activeLeagueId ? applyCreate(l) : l)));
+    updateLeagueSafelyOnCloud(activeLeagueId, applyCreate);
     showToast(`🎲 Sfida SISAL inviata a ${targetOpponent.name}! Completa il tuo turno.`, 'success');
     return challengeId;
   };
 
-  const handleSubmitSisalScore = ({ challengeId, role, scoreValue, slotDetails = null }) => {
+  const handleSubmitSisalScore = async ({ challengeId, role, scoreValue, slotDetails = null }) => {
     if (!activeLeagueId || !challengeId) return;
-    const currentLeague = leagues.find(l => l.id === activeLeagueId);
-    if (!currentLeague) return;
 
     const nowMs = Date.now();
     let finalToastText = '⏳ Turno salvato! In attesa della risposta dell\'avversario.';
     let finalToastType = 'success';
-    let nextGazzetta = [...(currentLeague.gazzetta || [])];
 
-    const updatedChallenges = (currentLeague.sisalChallenges || []).map(ch => {
-      if (ch.id !== challengeId) return ch;
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      let nextGazzetta = [...(freshLeague.gazzetta || [])];
 
-      const numericScore = Number(scoreValue);
-      const nextCh = {
-        ...ch,
-        challengerScore: role === 'challenger' ? numericScore : ch.challengerScore,
-        opponentScore: role === 'opponent' ? numericScore : ch.opponentScore,
-        challengerSlotResult: role === 'challenger' && slotDetails ? slotDetails : ch.challengerSlotResult,
-        opponentSlotResult: role === 'opponent' && slotDetails ? slotDetails : ch.opponentSlotResult
-      };
+      const updatedChallenges = (freshLeague.sisalChallenges || []).map(ch => {
+        if (ch.id !== challengeId) return ch;
 
-      const bothPlayed =
-        nextCh.challengerScore !== null &&
-        nextCh.challengerScore !== undefined &&
-        !Number.isNaN(Number(nextCh.challengerScore)) &&
-        nextCh.opponentScore !== null &&
-        nextCh.opponentScore !== undefined &&
-        !Number.isNaN(Number(nextCh.opponentScore));
+        const numericScore = Number(scoreValue);
+        const nextCh = {
+          ...ch,
+          challengerScore: role === 'challenger' ? numericScore : ch.challengerScore,
+          opponentScore: role === 'opponent' ? numericScore : ch.opponentScore,
+          challengerSlotResult: role === 'challenger' && slotDetails ? slotDetails : ch.challengerSlotResult,
+          opponentSlotResult: role === 'opponent' && slotDetails ? slotDetails : ch.opponentSlotResult
+        };
 
-      if (!bothPlayed) {
+        const bothPlayed =
+          nextCh.challengerScore !== null &&
+          nextCh.challengerScore !== undefined &&
+          !Number.isNaN(Number(nextCh.challengerScore)) &&
+          nextCh.opponentScore !== null &&
+          nextCh.opponentScore !== undefined &&
+          !Number.isNaN(Number(nextCh.opponentScore));
+
+        if (!bothPlayed) {
+          return {
+            ...nextCh,
+            status: 'pending_opponent',
+            outcome: null
+          };
+        }
+
+        const res = resolveSisalOutcome(nextCh, nextCh.challengerScore, nextCh.opponentScore);
+        if (!res) return nextCh;
+
+        const winnerName = res.winnerId === nextCh.challengerId ? nextCh.challengerName : nextCh.opponentName;
+        const loserName = res.loserId === nextCh.challengerId ? nextCh.challengerName : nextCh.opponentName;
+        const gameLabel = nextCh.gameType === 'boccale' ? 'Svuota il Boccale' : nextCh.gameType === 'corsa_luppolo' ? 'Corsa del Luppolo' : nextCh.gameType === 'spillatura' ? 'Spillatura Perfetta' : 'Slot di Dima';
+        if (!res.isDraw && winnerName && loserName) {
+          const beersTxt = res.beersStake === 2 ? '2 BIRRE' : 'UNA BIRRA';
+          nextGazzetta = filterActiveGazzettaNews([{
+            id: `news_sisal_${ch.id}_${nowMs}`,
+            category: `VERDETTO SISAL: ${winnerName.toUpperCase()} TRIONFA!`,
+            icon: '🍻',
+            badgeColor: 'bg-amber-400 text-slate-950',
+            text: `Nella sfida "${gameLabel}", ${winnerName} batte ${loserName}: ${loserName} deve offrire ${beersTxt} a ${winnerName}!`,
+            timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+            dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+            createdAtMs: nowMs
+          }, ...nextGazzetta], nowMs);
+
+          finalToastText = `🏆 Sfida chiusa! ${loserName} deve offrire ${beersTxt} a ${winnerName}!`;
+        } else {
+          finalToastText = '🤝 Pareggio perfetto al SISAL! Nessuna birra offerta.';
+          finalToastType = 'warning';
+        }
+
         return {
           ...nextCh,
-          status: 'pending_opponent',
-          outcome: null
+          status: 'completed',
+          completedAtMs: nowMs,
+          outcome: {
+            ...res,
+            winnerName,
+            loserName
+          }
         };
-      }
-
-      const res = resolveSisalOutcome(nextCh, nextCh.challengerScore, nextCh.opponentScore);
-      if (!res) return nextCh;
-
-      const winnerName = res.winnerId === nextCh.challengerId ? nextCh.challengerName : nextCh.opponentName;
-      const loserName = res.loserId === nextCh.challengerId ? nextCh.challengerName : nextCh.opponentName;
-      const gameLabel = nextCh.gameType === 'boccale' ? 'Svuota il Boccale' : nextCh.gameType === 'corsa_luppolo' ? 'Corsa del Luppolo' : nextCh.gameType === 'spillatura' ? 'Spillatura Perfetta' : 'Slot di Dima';
-      if (!res.isDraw && winnerName && loserName) {
-        const beersTxt = res.beersStake === 2 ? '2 BIRRE' : 'UNA BIRRA';
-        nextGazzetta = filterActiveGazzettaNews([{
-          id: `news_sisal_${ch.id}_${nowMs}`,
-          category: `VERDETTO SISAL: ${winnerName.toUpperCase()} TRIONFA!`,
-          icon: '🍻',
-          badgeColor: 'bg-amber-400 text-slate-950',
-          text: `Nella sfida "${gameLabel}", ${winnerName} batte ${loserName}: ${loserName} deve offrire ${beersTxt} a ${winnerName}!`,
-          timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-          dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-          createdAtMs: nowMs
-        }, ...nextGazzetta], nowMs);
-
-        finalToastText = `🏆 Sfida chiusa! ${loserName} deve offrire ${beersTxt} a ${winnerName}!`;
-      } else {
-        finalToastText = '🤝 Pareggio perfetto al SISAL! Nessuna birra offerta.';
-        finalToastType = 'warning';
-      }
+      });
 
       return {
-        ...nextCh,
-        status: 'completed',
-        completedAtMs: nowMs,
-        outcome: {
-          ...res,
-          winnerName,
-          loserName
-        }
+        ...freshLeague,
+        sisalChallenges: updatedChallenges,
+        gazzetta: nextGazzetta
       };
     });
 
-    const updatedLeague = {
-      ...currentLeague,
-      sisalChallenges: updatedChallenges,
-      gazzetta: nextGazzetta
-    };
-
-    setLeagues(prev => prev.map(l => (l.id === activeLeagueId ? updatedLeague : l)));
-    pushLeagueToCloud(updatedLeague);
-    showToast(finalToastText, finalToastType);
+    if (saved) {
+      showToast(finalToastText, finalToastType);
+    } else {
+      showToast('⚠️ Connessione debole: punteggio SISAL non salvato, riprova!', 'danger');
+    }
   };
 
-  const handleDeclineSisalChallenge = (challengeId) => {
+  const handleDeclineSisalChallenge = async (challengeId) => {
     if (!activeLeagueId || !challengeId) return;
-    const currentLeague = leagues.find(l => l.id === activeLeagueId);
-    if (!currentLeague) return;
 
     const nowMs = Date.now();
     let loserLabel = '';
     let winnerLabel = '';
 
-    const updatedChallenges = (currentLeague.sisalChallenges || []).map(ch => {
-      if (ch.id !== challengeId) return ch;
-      loserLabel = ch.opponentName;
-      winnerLabel = ch.challengerName;
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const updatedChallenges = (freshLeague.sisalChallenges || []).map(ch => {
+        if (ch.id !== challengeId) return ch;
+        loserLabel = ch.opponentName;
+        winnerLabel = ch.challengerName;
+        return {
+          ...ch,
+          status: 'declined',
+          completedAtMs: nowMs,
+          outcome: {
+            winnerId: ch.challengerId,
+            loserId: ch.opponentId,
+            winnerName: ch.challengerName,
+            loserName: ch.opponentName,
+            isDraw: false,
+            beersStake: 1,
+            byRefusal: true
+          }
+        };
+      });
+
+      const nextGazzetta = loserLabel && winnerLabel
+        ? filterActiveGazzettaNews([{
+            id: `news_sisal_refusal_${challengeId}_${nowMs}`,
+            category: `SFIDA RIFIUTATA AL SISAL: ${loserLabel.toUpperCase()} PAGA!`,
+            icon: '🏳️',
+            badgeColor: 'bg-red-600 text-white',
+            text: `${loserLabel} rifiuta la sfida SISAL lanciata da ${winnerLabel} e perde per rinuncia: dovrà offrire una birra a ${winnerLabel}!`,
+            timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+            dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+            createdAtMs: nowMs
+          }, ...(freshLeague.gazzetta || [])], nowMs)
+        : (freshLeague.gazzetta || []);
+
       return {
-        ...ch,
-        status: 'declined',
-        completedAtMs: nowMs,
-        outcome: {
-          winnerId: ch.challengerId,
-          loserId: ch.opponentId,
-          winnerName: ch.challengerName,
-          loserName: ch.opponentName,
-          isDraw: false,
-          beersStake: 1,
-          byRefusal: true
-        }
+        ...freshLeague,
+        sisalChallenges: updatedChallenges,
+        gazzetta: nextGazzetta
       };
     });
 
-    const nextGazzetta = loserLabel && winnerLabel
-      ? filterActiveGazzettaNews([{
-          id: `news_sisal_refusal_${challengeId}_${nowMs}`,
-          category: `SFIDA RIFIUTATA AL SISAL: ${loserLabel.toUpperCase()} PAGA!`,
-          icon: '🏳️',
-          badgeColor: 'bg-red-600 text-white',
-          text: `${loserLabel} rifiuta la sfida SISAL lanciata da ${winnerLabel} e perde per rinuncia: dovrà offrire una birra a ${winnerLabel}!`,
-          timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-          dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-          createdAtMs: nowMs
-        }, ...(currentLeague.gazzetta || [])], nowMs)
-      : (currentLeague.gazzetta || []);
-
-    const updatedLeague = {
-      ...currentLeague,
-      sisalChallenges: updatedChallenges,
-      gazzetta: nextGazzetta
-    };
-
-    setLeagues(prev => prev.map(l => (l.id === activeLeagueId ? updatedLeague : l)));
-    pushLeagueToCloud(updatedLeague);
-    showToast(`🏳️ Hai rifiutato la sfida: devi offrire una birra a ${winnerLabel || 'chi ti ha sfidato'}!`, 'danger');
+    if (saved) {
+      showToast(`🏳️ Hai rifiutato la sfida: devi offrire una birra a ${winnerLabel || 'chi ti ha sfidato'}!`, 'danger');
+    }
   };
-// Scarica le foto dall'archivio Cloud separato (/albums) SOLO quando si apre l'Album
+
+  // Scarica le foto dall'archivio Cloud separato (/albums) SOLO quando si apre l'Album
   // e sposta in automatico eventuali vecchie foto pesanti fuori dalla classifica!
   const handleOpenAlbum = async (targetMember) => {
     setAlbumMember(targetMember);
@@ -2599,20 +2613,23 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
 
     // 1. Migra in automatico eventuali foto vecchie ancora salvate dentro activeLeague.history
     let needsHistoryCleanup = false;
-    const cleanedHistory = (activeLeague.history || []).map(h => {
+    (activeLeague.history || []).forEach(h => {
       if (h && h.photoUrl && String(h.photoUrl).startsWith('data:image')) {
         localMap[h.id] = h.photoUrl;
         needsHistoryCleanup = true;
         savePhotoToCloudAlbum(activeLeague.id, h.id, h.photoUrl);
-        return { ...h, hasPhoto: true, photoUrl: null };
       }
-      return h;
     });
 
     if (needsHistoryCleanup) {
-      const lighterLeague = { ...activeLeague, history: cleanedHistory };
-      setLeagues(prev => prev.map(l => l.id === activeLeague.id ? lighterLeague : l));
-      pushLeagueToCloud(lighterLeague);
+      updateLeagueSafelyOnCloud(activeLeague.id, (freshLeague) => ({
+        ...freshLeague,
+        history: (freshLeague.history || []).map(h =>
+          h && h.photoUrl && String(h.photoUrl).startsWith('data:image')
+            ? { ...h, hasPhoto: true, photoUrl: null }
+            : h
+        )
+      }));
     }
 
     // 2. Scarica tutte le Polaroid della lega dalla cartella dedicata /albums
@@ -2634,52 +2651,39 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
     setIsLoadingAlbum(false);
   };
 
- const handleGodForceVar = (beerItem, mode) => {
+  const handleGodForceVar = async (beerItem, mode) => {
     if (!beerItem || !activeLeagueId) return;
     const nowMs = Date.now();
-if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
-    if (mode === 'approve' && beerItem.photoUrl) {
-      savePhotoToCloudAlbum(activeLeagueId, beerItem.id, beerItem.photoUrl).then(polaroid => {
-        setAlbumPhotosMap(prev => ({ ...prev, [beerItem.id]: polaroid }));
-      });
-    }
+    let outcome = null;
 
-    const participants = (beerItem.participants && beerItem.participants.length > 0)
-      ? beerItem.participants
-      : [{
-          id: beerItem.playerId,
-          name: beerItem.playerName,
-          glassType: beerItem.glassType || 'weiss',
-          points: beerItem.points,
-          isCaptainBeer: Boolean(beerItem.isCaptainBeer),
-          captainSlot: beerItem.captainSlot || null
-        }];
-    const participantMap = new Map(participants.map(p => [p.id, p]));
-    let missionUnlockedSummary = null;
-    if (mode === 'approve' && activeLeague) {
-      for (const m of (activeLeague.members || [])) {
-        if (!participantMap.has(m.id)) continue;
-        const { completedDef } = applyMissionVarDecision(m, beerItem.id, 'approve', nowMs);
-        if (completedDef) {
-          missionUnlockedSummary = { playerName: m.name, title: completedDef.title, badge: completedDef.badgeLabel };
-          break;
-        }
-      }
-    }
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updatedFeed = (l.feed || []).filter(item => item.id !== beerItem.id);
-      const drinkL = Number(beerItem.liters || 0.5);
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const freshTarget = (freshLeague.feed || []).find(item => item.id === beerItem.id);
+      if (!freshTarget) return null;
+
+      const participants = (freshTarget.participants && freshTarget.participants.length > 0)
+        ? freshTarget.participants
+        : [{
+            id: freshTarget.playerId,
+            name: freshTarget.playerName,
+            glassType: freshTarget.glassType || 'weiss',
+            points: freshTarget.points,
+            isCaptainBeer: Boolean(freshTarget.isCaptainBeer),
+            captainSlot: freshTarget.captainSlot || null
+          }];
+      const participantMap = new Map(participants.map(p => [p.id, p]));
+      const updatedFeed = (freshLeague.feed || []).filter(item => item.id !== freshTarget.id);
+      const drinkL = Number(freshTarget.liters || 0.5);
       const missionBonusByPlayer = {};
       const missionNewsList = [];
+      let missionUnlockedSummary = null;
 
-      const updatedMembers = (l.members || []).map(m => {
+      const updatedMembers = (freshLeague.members || []).map(m => {
         const part = participantMap.get(m.id);
         if (!part) return m;
-        const pPts = Number(part.points ?? beerItem.points);
+        const pPts = Number(part.points ?? freshTarget.points);
 
         if (mode === 'approve') {
-          const { updatedMission, bonusAwarded, completedDef } = applyMissionVarDecision(m, beerItem.id, 'approve', nowMs);
+          const { updatedMission, bonusAwarded, completedDef } = applyMissionVarDecision(m, freshTarget.id, 'approve', nowMs);
           missionBonusByPlayer[m.id] = bonusAwarded;
 
           if (completedDef) {
@@ -2705,7 +2709,7 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
               captainVaultPoints: Number(((m.captainVaultPoints || 0) + pPts).toFixed(1)),
               captainVaultLiters: Number(((m.captainVaultLiters || 0) + drinkL).toFixed(2)),
               activeMission: updatedMission,
-              rumenoUntil: beerItem.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
+              rumenoUntil: freshTarget.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
             };
           }
           return {
@@ -2715,51 +2719,74 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
             beers: (m.beers || 0) + 1,
             liters: Number(((m.liters ?? ((m.beers || 0) * 0.5)) + drinkL).toFixed(2)),
             activeMission: updatedMission,
-            rumenoUntil: beerItem.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
+            rumenoUntil: freshTarget.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
           };
         } else {
           const curStreak = getActiveSessionStreak(m, nowMs);
-          const { updatedMission } = applyMissionVarDecision(m, beerItem.id, 'remove', nowMs);
+          const { updatedMission } = applyMissionVarDecision(m, freshTarget.id, 'remove', nowMs);
           return {
             ...m,
             dailyCount: Math.max(0, curStreak - 1),
-            rumenoUntil: beerItem.isRumeno ? null : m.rumenoUntil,
+            rumenoUntil: freshTarget.isRumeno ? null : m.rumenoUntil,
             activeMission: updatedMission,
             captainBeersSubmitted: part.isCaptainBeer ? Math.max(0, (m.captainBeersSubmitted || 1) - 1) : m.captainBeersSubmitted
           };
         }
       });
 
-      const drinkDate = new Date(beerItem.createdAtMs || nowMs);
+      const drinkDate = new Date(freshTarget.createdAtMs || nowMs);
       const newMemories = mode === 'approve'
         ? participants.map((part, idx) => ({
-            id: idx === 0 ? beerItem.id : `${beerItem.id}_${part.id}`,
-            photoId: beerItem.id,
+            id: idx === 0 ? freshTarget.id : `${freshTarget.id}_${part.id}`,
+            photoId: freshTarget.id,
             playerId: part.id,
             playerName: part.name,
-            glassType: part.glassType || beerItem.glassType || 'weiss',
-            beerName: beerItem.beerName || 'Birra Fresca',
-            formatLabel: beerItem.formatLabel || '',
-            abvLabel: beerItem.abvLabel || '',
-            styleLabel: beerItem.styleLabel || '',
-            hasPhoto: Boolean(beerItem.photoUrl),
+            glassType: part.glassType || freshTarget.glassType || 'weiss',
+            beerName: freshTarget.beerName || 'Birra Fresca',
+            formatLabel: freshTarget.formatLabel || '',
+            abvLabel: freshTarget.abvLabel || '',
+            styleLabel: freshTarget.styleLabel || '',
+            hasPhoto: Boolean(freshTarget.photoUrl),
             photoUrl: null,
             isCaptainBeer: Boolean(part.isCaptainBeer),
-            points: Number((Number(part.points ?? beerItem.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
+            points: Number((Number(part.points ?? freshTarget.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
             liters: drinkL,
-            timestampMs: beerItem.createdAtMs || nowMs,
+            timestampMs: freshTarget.createdAtMs || nowMs,
             dateStr: drinkDate.toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }),
-            timeStr: beerItem.timestamp || drinkDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+            timeStr: freshTarget.timestamp || drinkDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
           }))
         : [];
 
-      const updatedHistory = newMemories.length > 0 ? [...newMemories, ...(l.history || [])] : (l.history || []);
-      const updatedGazzetta = filterActiveGazzettaNews([...missionNewsList, ...(l.gazzetta || [])], nowMs);
-      const draft = { ...l, feed: updatedFeed, members: updatedMembers, history: updatedHistory, gazzetta: updatedGazzetta };
+      const updatedHistory = newMemories.length > 0 ? [...newMemories, ...(freshLeague.history || [])] : (freshLeague.history || []);
+      const updatedGazzetta = filterActiveGazzettaNews([...missionNewsList, ...(freshLeague.gazzetta || [])], nowMs);
+      const draft = { ...freshLeague, feed: updatedFeed, members: updatedMembers, history: updatedHistory, gazzetta: updatedGazzetta };
       const { updatedLeague: finalL } = settleExpiredCaptainsInLeague(draft, nowMs);
-      pushLeagueToCloud(finalL);
+
+      const extraRemovedBeers = updatedFeed.filter(
+        oldB => !(finalL.feed || []).some(newB => newB.id === oldB.id)
+      );
+      const extraModifiedBeers = (finalL.feed || []).filter(newB => {
+        const oldB = updatedFeed.find(b => b.id === newB.id);
+        return newB.inVarCloud && oldB && (oldB.participants?.length || 0) !== (newB.participants?.length || 0);
+      });
+
+      outcome = { freshTarget, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers };
       return finalL;
-    }));
+    });
+
+    if (!saved || !outcome) return;
+
+    const { freshTarget, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers } = outcome;
+    if (freshTarget.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, freshTarget.id);
+    extraRemovedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, b.id); });
+    extraModifiedBeers.forEach(b => saveVarBeerToCloud(activeLeagueId, b));
+
+    if (mode === 'approve' && freshTarget.photoUrl) {
+      savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, freshTarget.photoUrl).then(polaroid => {
+        setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
+      });
+    }
+
     showToast(
       mode === 'approve'
         ? (missionUnlockedSummary
@@ -2769,7 +2796,8 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
       'success'
     );
   };
-  const handleDeleteAlbumMemory = (memoryId) => {
+
+  const handleDeleteAlbumMemory = async (memoryId) => {
     if (!activeLeagueId || !memoryId) return;
     deletePhotoFromCloudAlbum(activeLeagueId, memoryId);
     setAlbumPhotosMap(prev => {
@@ -2777,14 +2805,9 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
       delete next[memoryId];
       return next;
     });
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        history: (l.history || []).filter(h => h.id !== memoryId)
-      };
-      pushLeagueToCloud(updated);
-      return updated;
+    await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+      ...freshLeague,
+      history: (freshLeague.history || []).filter(h => h.id !== memoryId)
     }));
     setZoomedMemory(null);
     showToast('🗑️ Foto rimossa dall\'Album Sempre Noi.', 'warning');
@@ -3182,34 +3205,31 @@ const [beerTypeTier, setBeerTypeTier] = useState('classica');
     myMemberProfile?.activeMission
   );
 
-  const handleSpinMission = (forcedMissionId = null) => {
+const handleSpinMission = (forcedMissionId = null) => {
     if (!activeLeagueId || !myMemberProfile) return;
     if (isSpinningSlot) return;
     if (hasUsedMissionThisWeek && !isGodMode && !forcedMissionId) {
       return showToast('🔒 Hai già girato la Slot Machine questa settimana!', 'warning');
     }
 
+    const weekKeyNow = getCurrentWeekKey();
+
     if (forcedMissionId) {
       const picked = WEEKLY_MISSIONS.find(x => x.id === forcedMissionId) || WEEKLY_MISSIONS[0];
       const nowMs = Date.now();
-      setLeagues(prev => prev.map(l => {
-        if (l.id !== activeLeagueId) return l;
-        const updated = {
-          ...l,
-          members: l.members.map(m => m.id === currentUser.id ? {
-            ...m,
-            missionWeekUsed: currentWeekKey,
-            activeMission: {
-              id: picked.id,
-              startedAtMs: nowMs,
-              expiresAtMs: nowMs + MISSION_DURATION_MS,
-              status: 'active',
-              logs: []
-            }
-          } : m)
-        };
-        pushLeagueToCloud(updated);
-        return updated;
+      updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+        ...freshLeague,
+        members: (freshLeague.members || []).map(m => m.id === currentUser.id ? {
+          ...m,
+          missionWeekUsed: weekKeyNow,
+          activeMission: {
+            id: picked.id,
+            startedAtMs: nowMs,
+            expiresAtMs: nowMs + MISSION_DURATION_MS,
+            status: 'active',
+            logs: []
+          }
+        } : m)
       }));
       showToast(`⚡ Missione "${picked.title}" impostata in God Mode!`, 'success');
       return;
@@ -3226,24 +3246,19 @@ const [beerTypeTier, setBeerTypeTier] = useState('classica');
         const randomPicked = WEEKLY_MISSIONS[Math.floor(Math.random() * WEEKLY_MISSIONS.length)];
         const nowMs = Date.now();
         setIsSpinningSlot(false);
-        setLeagues(prev => prev.map(l => {
-          if (l.id !== activeLeagueId) return l;
-          const updated = {
-            ...l,
-            members: l.members.map(m => m.id === currentUser.id ? {
-              ...m,
-              missionWeekUsed: currentWeekKey,
-              activeMission: {
-                id: randomPicked.id,
-                startedAtMs: nowMs,
-                expiresAtMs: nowMs + MISSION_DURATION_MS,
-                status: 'active',
-                logs: []
-              }
-            } : m)
-          };
-          pushLeagueToCloud(updated);
-          return updated;
+        updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+          ...freshLeague,
+          members: (freshLeague.members || []).map(m => m.id === currentUser.id ? {
+            ...m,
+            missionWeekUsed: weekKeyNow,
+            activeMission: {
+              id: randomPicked.id,
+              startedAtMs: nowMs,
+              expiresAtMs: nowMs + MISSION_DURATION_MS,
+              status: 'active',
+              logs: []
+            }
+          } : m)
         }));
         showToast(`🎰 Estratta "${randomPicked.title}" (${randomPicked.badgeLabel})! Se fallisci: -2 pt!`, 'success');
       }
@@ -3252,236 +3267,243 @@ const [beerTypeTier, setBeerTypeTier] = useState('classica');
 
   const handleGodResetMission = () => {
     if (!activeLeagueId || !currentUser) return;
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        members: l.members.map(m => m.id === currentUser.id ? {
-          ...m,
-          missionWeekUsed: null,
-          activeMission: null
-        } : m)
-      };
-      pushLeagueToCloud(updated);
-      return updated;
+    updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+      ...freshLeague,
+      members: (freshLeague.members || []).map(m => m.id === currentUser.id ? {
+        ...m,
+        missionWeekUsed: null,
+        activeMission: null
+      } : m)
     }));
     showToast('🔄 Slot Machine resettata (God Mode)! Puoi rigirare.', 'success');
   };
 
- const handleAddBeer = async (e) => {
+  const handleAddBeer = async (e) => {
     e.preventDefault();
     if (!capturedPhoto) return showToast('⚠️ Scatta la foto prima di confermare!', 'danger');
+    if (isSubmittingBeerRef.current) return;
+    isSubmittingBeerRef.current = true;
 
     const nowMs = Date.now();
     const newBeerId = 'b_' + nowMs + '_' + Math.random().toString(36).slice(2, 6);
     const todayKey = getTodayDateKey();
     const isRumeno = stappaCategory === 'birra' && qualityTier === 'rumeno';
 
-    const validTaggedMembers = (activeLeague?.members || []).filter(
-      m => m.id !== currentUser.id && taggedMemberIds.includes(m.id)
-    );
-    const allDrinkingMembers = [
-      myMemberProfile || { id: currentUser.id, name: currentUser.username, glassType: currentUser.glassType || 'weiss' },
-      ...validTaggedMembers
-    ];
+    try {
+      const validTaggedMembers = (activeLeague?.members || []).filter(
+        m => m.id !== currentUser.id && taggedMemberIds.includes(m.id)
+      );
+      const allDrinkingMembers = [
+        myMemberProfile || { id: currentUser.id, name: currentUser.username, glassType: currentUser.glassType || 'weiss' },
+        ...validTaggedMembers
+      ];
 
-    // Registra l'orario esatto dello scatto (ts: nowMs) nella missione attiva di TUTTI i partecipanti al brindisi
-    const updatedMissionByMemberId = {};
-    let reachedTargetOnUpload = false;
-    let activeMissionDef = null;
+      let reachedTargetOnUpload = false;
+      let activeMissionDef = null;
 
-    allDrinkingMembers.forEach(m => {
-      const mMission = m?.activeMission || null;
-      if (mMission && mMission.status === 'active' && (!mMission.expiresAtMs || nowMs < Number(mMission.expiresAtMs))) {
-        const mDef = WEEKLY_MISSIONS.find(x => x.id === mMission.id) || null;
-        const companions = allDrinkingMembers.filter(x => x.id !== m.id);
-        const hasTaggedBench = companions.some(tm => getMemberStreakLevel(tm, nowMs) === 'bench');
-        const currentDrinkLog = {
-          beerId: newBeerId,
-          ts: nowMs,
-          approved: false,
-          category: stappaCategory,
-          format,
-          liters: calculatedDrink.liters,
-          abvTier,
-          qualityTier,
-          beerTypeTier,
-          hasTaggedBench
-        };
-        const nextLogs = [...(mMission.logs || []), currentDrinkLog];
-        const evalUploaded = evaluateMissionProgress(mMission.id, nextLogs, false);
-
-        if (m.id === currentUser.id) {
-          reachedTargetOnUpload = evalUploaded.completed;
-          activeMissionDef = mDef;
+      allDrinkingMembers.forEach(m => {
+        const mMission = m?.activeMission || null;
+        if (mMission && mMission.status === 'active' && (!mMission.expiresAtMs || nowMs < Number(mMission.expiresAtMs))) {
+          const mDef = WEEKLY_MISSIONS.find(x => x.id === mMission.id) || null;
+          const companions = allDrinkingMembers.filter(x => x.id !== m.id);
+          const hasTaggedBench = companions.some(tm => getMemberStreakLevel(tm, nowMs) === 'bench');
+          const nextLogs = [...(mMission.logs || []), {
+            beerId: newBeerId, ts: nowMs, approved: false, category: stappaCategory,
+            format, liters: calculatedDrink.liters, abvTier, qualityTier, beerTypeTier, hasTaggedBench
+          }];
+          if (m.id === currentUser.id) {
+            reachedTargetOnUpload = evaluateMissionProgress(mMission.id, nextLogs, false).completed;
+            activeMissionDef = mDef;
+          }
         }
+      });
 
-        updatedMissionByMemberId[m.id] = {
-          ...mMission,
-          logs: nextLogs
+      const participants = allDrinkingMembers.map(m => {
+        const mWithin4h = Boolean(m?.captainActive && (!m?.captainExpiresAtMs || nowMs < Number(m.captainExpiresAtMs)));
+        const mCapEligible = mWithin4h && (m?.captainBeersSubmitted || 0) < 4;
+        const basePts = mCapEligible ? calculatedDrink.singleCaptainPoints : calculatedDrink.singleNormalPoints;
+        return {
+          id: m.id,
+          name: m.name,
+          glassType: m.glassType || 'weiss',
+          points: Number(basePts.toFixed(1)),
+          isCaptainBeer: mCapEligible,
+          captainSlot: mCapEligible ? (m?.captainBeersSubmitted || 0) + 1 : null
         };
-      }
-    });
+      });
+      const participantMap = new Map(participants.map(p => [p.id, p]));
+      const namesLabel = participants.map(p => p.name).join(', ');
 
-    const participants = allDrinkingMembers.map(m => {
-      const mWithin4h = Boolean(m?.captainActive && (!m?.captainExpiresAtMs || nowMs < Number(m.captainExpiresAtMs)));
-      const mCapEligible = mWithin4h && (m?.captainBeersSubmitted || 0) < 4;
-      const basePts = mCapEligible ? calculatedDrink.singleCaptainPoints : calculatedDrink.singleNormalPoints;
-      return {
-        id: m.id,
-        name: m.name,
-        glassType: m.glassType || 'weiss',
-        points: Number(basePts.toFixed(1)),
-        isCaptainBeer: mCapEligible,
-        captainSlot: mCapEligible ? (m?.captainBeersSubmitted || 0) + 1 : null
-      };
-    });
-    const participantMap = new Map(participants.map(p => [p.id, p]));
-    const namesLabel = participants.map(p => p.name).join(', ');
+      const newsItems = [];
+      allDrinkingMembers.forEach(m => {
+        if (m?.lastDrinkAtMs && (nowMs - Number(m.lastDrinkAtMs)) >= 5 * 24 * 60 * 60 * 1000) {
+          const daysOff = Math.floor((nowMs - Number(m.lastDrinkAtMs)) / (24 * 60 * 60 * 1000));
+          newsItems.push({
+            id: `news_pentito_${m.id}_${nowMs}`,
+            category: 'IL PENTITO',
+            icon: '🚨',
+            badgeColor: 'bg-purple-500 text-white',
+            text: `Il rincoglionito (${m.name}) è tornato a bere dopo ${daysOff} giorni di astinenza!`,
+            timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+            dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+            createdAtMs: nowMs
+          });
+        }
+      });
 
-    const prevCount = getActiveSessionStreak(myMemberProfile, nowMs);
-    const newCount = prevCount + 1;
-    if (newCount >= 1 && newCount <= 3) setPersonalDisclaimer(PERSONAL_DISCLAIMERS[newCount]);
-
-    const newsItems = [];
-    allDrinkingMembers.forEach(m => {
-      if (m?.lastDrinkAtMs && (nowMs - Number(m.lastDrinkAtMs)) >= 5 * 24 * 60 * 60 * 1000) {
-        const daysOff = Math.floor((nowMs - Number(m.lastDrinkAtMs)) / (24 * 60 * 60 * 1000));
+      if (isRumeno) {
         newsItems.push({
-          id: `news_pentito_${m.id}_${nowMs}`,
-          category: 'IL PENTITO',
-          icon: '🚨',
-          badgeColor: 'bg-purple-500 text-white',
-          text: `Il rincoglionito (${m.name}) è tornato a bere dopo ${daysOff} giorni di astinenza!`,
+          id: 'news_deg_' + nowMs,
+          category: 'ALLARME DEGRADO',
+          icon: '🥫',
+          badgeColor: 'bg-red-600 text-white',
+          text: `${namesLabel} ${participants.length > 1 ? 'hanno stappato' : 'ha stappato'} un Passaporto Rumeno (${beerTitle.trim() || 'Ceres/Tennent\'s/Faxe'}). Chiudete le finestre!`,
           timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
           dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
           createdAtMs: nowMs
         });
       }
-    });
+      if (gocciaStatus.isOpen && bonusGocciaDOro) {
+        newsItems.push({
+          id: 'news_colazione_' + nowMs,
+          category: 'COLAZIONE DEI CAMPIONI',
+          icon: '☀️',
+          badgeColor: 'bg-amber-400 text-slate-950',
+          text: `Non è neanche mezzogiorno e mezza e ${namesLabel} ${participants.length > 1 ? 'hanno già stappato' : 'ha già stappato'}. Inchinatevi!`,
+          timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+          dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+          createdAtMs: nowMs
+        });
+      }
 
-    if (isRumeno) {
-      newsItems.push({
-        id: 'news_deg_' + nowMs,
-        category: 'ALLARME DEGRADO',
-        icon: '🥫',
-        badgeColor: 'bg-red-600 text-white',
-        text: `${namesLabel} ${participants.length > 1 ? 'hanno stappato' : 'ha stappato'} un Passaporto Rumeno (${beerTitle.trim() || 'Ceres/Tennent\'s/Faxe'}). Chiudete le finestre!`,
-        timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-        dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-        createdAtMs: nowMs
+      const activeBonuses = [];
+      if (participants.length > 1) activeBonuses.push(`🍻 Brindisi di Gruppo (${participants.length} bevitori)`);
+      if (isRumeno) activeBonuses.push('Passaporto Rumeno (-5pt • 🥫 24h)');
+      if (bonusSempreNoi) activeBonuses.push('Sempre noi (x1.3)');
+      if (gocciaStatus.isOpen && bonusGocciaDOro) activeBonuses.push("Goccia d'Oro (+3pt)");
+      if (rainStatus.isOpen && bonusPioggia) activeBonuses.push('🌧️ Terreno Scivoloso (+2pt • Solo fuori casa)');
+      if (activeMissionDef) {
+        activeBonuses.push(
+          reachedTargetOnUpload
+            ? `🎰 Missione: ${activeMissionDef.title} (${activeMissionDef.badgeLabel} al 2/2 VAR)`
+            : `🎰 Tappa Missione: ${activeMissionDef.title}`
+        );
+      }
+      participants.filter(p => p.isCaptainBeer).forEach(p => {
+        activeBonuses.push(`👑 CAP ${p.name} (${p.captainSlot}/4 • x2)`);
       });
-    }
-    if (gocciaStatus.isOpen && bonusGocciaDOro) {
-      newsItems.push({
-        id: 'news_colazione_' + nowMs,
-        category: 'COLAZIONE DEI CAMPIONI',
-        icon: '☀️',
-        badgeColor: 'bg-amber-400 text-slate-950',
-        text: `Non è neanche mezzogiorno e mezza e ${namesLabel} ${participants.length > 1 ? 'hanno già stappato' : 'ha già stappato'}. Inchinatevi!`,
+
+      const isCapSlot = calculatedDrink.eligibleForCaptainDouble;
+      const newBeer = {
+        id: newBeerId,
+        inVarCloud: true,
+        playerId: currentUser.id,
+        playerName: currentUser.username,
+        glassType: currentUser.glassType || 'weiss',
+        taggedIds: validTaggedMembers.map(m => m.id),
+        taggedNames: validTaggedMembers.map(m => m.name),
+        participants,
+        beerName: beerTitle.trim() || calculatedDrink.defaultTitle || 'Birra Fresca',
+        formatId: format,
+        liters: calculatedDrink.liters,
+        formatLabel: calculatedDrink.formatLabel,
+        abvLabel: calculatedDrink.abvLabel,
+        styleLabel: calculatedDrink.styleLabel,
+        isRumeno,
+        isCaptainBeer: isCapSlot,
+        captainSlot: calculatedDrink.nextCaptainSlot,
+        points: calculatedDrink.total,
+        baseNormalPoints: calculatedDrink.singleNormalPoints,
         timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-        dateLabel: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-        createdAtMs: nowMs
-      });
-    }
+        createdAtMs: nowMs,
+        location: participants.length > 1 ? `Brindisi (${participants.length} al tavolo)` : (bonusSempreNoi ? 'Tavolata "Sempre noi"' : 'Fotocamera Live'),
+        photoUrl: capturedPhoto,
+        bonuses: activeBonuses,
+        approvals: [],
+        varVotes: [],
+        status: 'pending_var'
+      };
 
-    const activeBonuses = [];
-    if (participants.length > 1) activeBonuses.push(`🍻 Brindisi di Gruppo (${participants.length} bevitori)`);
-    if (isRumeno) activeBonuses.push('Passaporto Rumeno (-5pt • 🥫 24h)');
-    if (bonusSempreNoi) activeBonuses.push('Sempre noi (x1.3)');
-    if (gocciaStatus.isOpen && bonusGocciaDOro) activeBonuses.push("Goccia d'Oro (+3pt)");
-    if (rainStatus.isOpen && bonusPioggia) activeBonuses.push('🌧️ Terreno Scivoloso (+2pt • Solo fuori casa)');
-    if (activeMissionDef) {
-      activeBonuses.push(
-        reachedTargetOnUpload
-          ? `🎰 Missione: ${activeMissionDef.title} (${activeMissionDef.badgeLabel} al 2/2 VAR)`
-          : `🎰 Tappa Missione: ${activeMissionDef.title}`
-      );
-    }
-    participants.filter(p => p.isCaptainBeer).forEach(p => {
-      activeBonuses.push(`👑 CAP ${p.name} (${p.captainSlot}/4 • x2)`);
-    });
-
-    const isCapSlot = calculatedDrink.eligibleForCaptainDouble;
-    const newBeer = {
-      id: newBeerId,
-      inVarCloud: true,
-      playerId: currentUser.id,
-      playerName: currentUser.username,
-      glassType: currentUser.glassType || 'weiss',
-      taggedIds: validTaggedMembers.map(m => m.id),
-      taggedNames: validTaggedMembers.map(m => m.name),
-      participants,
-      beerName: beerTitle.trim() || calculatedDrink.defaultTitle || 'Birra Fresca',
-      formatId: format,
-      liters: calculatedDrink.liters,
-      formatLabel: calculatedDrink.formatLabel,
-      abvLabel: calculatedDrink.abvLabel,
-      styleLabel: calculatedDrink.styleLabel,
-      isRumeno,
-      isCaptainBeer: isCapSlot,
-      captainSlot: calculatedDrink.nextCaptainSlot,
-      points: calculatedDrink.total,
-      baseNormalPoints: calculatedDrink.singleNormalPoints,
-      timestamp: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-      createdAtMs: nowMs,
-      location: participants.length > 1 ? `Brindisi (${participants.length} al tavolo)` : (bonusSempreNoi ? 'Tavolata "Sempre noi"' : 'Fotocamera Live'),
-      photoUrl: capturedPhoto,
-      bonuses: activeBonuses,
-      approvals: [],
-      varVotes: [],
-      status: 'pending_var'
-    };
-if (isSubmittingBeerRef.current) return;
-    isSubmittingBeerRef.current = true;
-    try {
       const photoSaved = await saveVarBeerToCloud(activeLeagueId, newBeer);
       if (!photoSaved) {
         return showToast('⚠️ Connessione debole: la foto non è arrivata al server! Riprova a caricarla.', 'danger');
       }
 
-      const leagueSaved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
-        ...freshLeague,
-        feed: [newBeer, ...(freshLeague.feed || []).filter(f => f.id !== newBeerId)],
-        gazzetta: filterActiveGazzettaNews([...newsItems, ...(freshLeague.gazzetta || [])], nowMs),
-        members: (freshLeague.members || []).map(m => {
-          const part = participantMap.get(m.id);
-          if (!part) return m;
-          const mPrevStreak = getActiveSessionStreak(m, nowMs);
-          return {
-            ...m,
-            rumenoUntil: isRumeno ? nowMs + 24 * 3600000 : m.rumenoUntil,
-            captainBeersSubmitted: part.isCaptainBeer ? (m.captainBeersSubmitted || 0) + 1 : m.captainBeersSubmitted,
-            activeMission: updatedMissionByMemberId[m.id] || m.activeMission,
-            lastDrinkAtMs: nowMs,
-            dailyDate: todayKey,
-            dailyCount: mPrevStreak + 1
-          };
-        })
-      }));
+      let myNewStreak = 0;
+      const leagueSaved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+        const freshMembers = freshLeague.members || [];
+        const freshDrinkingMembers = freshMembers.filter(m => participantMap.has(m.id));
+        return {
+          ...freshLeague,
+          feed: [newBeer, ...(freshLeague.feed || []).filter(f => f.id !== newBeerId)],
+          gazzetta: filterActiveGazzettaNews([...newsItems, ...(freshLeague.gazzetta || [])], nowMs),
+          members: freshMembers.map(m => {
+            const part = participantMap.get(m.id);
+            if (!part) return m;
+            const mPrevStreak = getActiveSessionStreak(m, nowMs);
+            const nextStreak = mPrevStreak + 1;
+            if (m.id === currentUser.id) myNewStreak = nextStreak;
+
+            // Accoda il log direttamente sui dati freschi della missione su Firebase
+            let nextMission = m.activeMission;
+            if (nextMission && nextMission.status === 'active' && (!nextMission.expiresAtMs || nowMs < Number(nextMission.expiresAtMs))) {
+              const companions = freshDrinkingMembers.filter(x => x.id !== m.id);
+              const hasTaggedBench = companions.some(tm => getMemberStreakLevel(tm, nowMs) === 'bench');
+              const currentDrinkLog = {
+                beerId: newBeerId,
+                ts: nowMs,
+                approved: false,
+                category: stappaCategory,
+                format,
+                liters: calculatedDrink.liters,
+                abvTier,
+                qualityTier,
+                beerTypeTier,
+                hasTaggedBench
+              };
+              nextMission = {
+                ...nextMission,
+                logs: [...(nextMission.logs || []), currentDrinkLog]
+              };
+            }
+
+            return {
+              ...m,
+              rumenoUntil: isRumeno ? nowMs + 24 * 3600000 : m.rumenoUntil,
+              captainBeersSubmitted: part.isCaptainBeer ? (m.captainBeersSubmitted || 0) + 1 : m.captainBeersSubmitted,
+              activeMission: nextMission,
+              lastDrinkAtMs: nowMs,
+              dailyDate: todayKey,
+              dailyCount: nextStreak
+            };
+          })
+        };
+      });
 
       if (!leagueSaved) {
+        deleteVarBeerFromCloud(activeLeagueId, newBeerId);
         return showToast('⚠️ Errore di sincronizzazione: riprova a inviare la birra.', 'danger');
       }
+
+      if (myNewStreak >= 1 && myNewStreak <= 3) setPersonalDisclaimer(PERSONAL_DISCLAIMERS[myNewStreak]);
+      setBeerTitle('');
+      setCapturedPhoto(null);
+      setBonusSempreNoi(false);
+      setBonusPioggia(false);
+      setTaggedMemberIds([]);
+      setShowTagSelector(false);
+      showToast(
+        reachedTargetOnUpload && activeMissionDef
+          ? `🎯 Tempo centrato per "${activeMissionDef.title}"! Appena il VAR conferma le foto incassi ${activeMissionDef.badgeLabel}!`
+          : participants.length > 1
+          ? `🍻 Brindisi di ${participants.length} amici inviato in Sala VAR!`
+          : `📸 Birra inviata in Sala VAR (${calculatedDrink.total >= 0 ? `+${calculatedDrink.total}` : calculatedDrink.total} pt in palio)!`,
+        'success'
+      );
+      setActiveTab('var');
     } finally {
       isSubmittingBeerRef.current = false;
     }
-
-    setBeerTitle('');
-    setCapturedPhoto(null);
-    setBonusSempreNoi(false);
-    setBonusPioggia(false);
-    setTaggedMemberIds([]);
-    setShowTagSelector(false);
-    showToast(
-      reachedTargetOnUpload && activeMissionDef
-        ? `🎯 Tempo centrato per "${activeMissionDef.title}"! Appena il VAR conferma le foto incassi ${activeMissionDef.badgeLabel}!`
-        : participants.length > 1
-        ? `🍻 Brindisi di ${participants.length} amici inviato in Sala VAR!`
-        : `📸 Birra inviata in Sala VAR (${calculatedDrink.total >= 0 ? `+${calculatedDrink.total}` : calculatedDrink.total} pt in palio)!`,
-      'success'
-    );
-    setActiveTab('var');
   };
 
   const handleApproveBeer = async (beerId) => {
@@ -3617,13 +3639,21 @@ if (isSubmittingBeerRef.current) return;
       const draft = { ...freshLeague, feed: updatedFeed, members: updatedMembers, history: updatedHistory, gazzetta: updatedGazzetta };
       const { updatedLeague: finalL } = settleExpiredCaptainsInLeague(draft, nowMs);
 
-      outcome = { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary };
+      const extraRemovedBeers = updatedFeed.filter(
+        oldB => !(finalL.feed || []).some(newB => newB.id === oldB.id)
+      );
+      const extraModifiedBeers = (finalL.feed || []).filter(newB => {
+        const oldB = updatedFeed.find(b => b.id === newB.id);
+        return newB.inVarCloud && oldB && (oldB.participants?.length || 0) !== (newB.participants?.length || 0);
+      });
+
+      outcome = { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers };
       return finalL;
     });
 
     if (!saved || !outcome) return;
 
-    const { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary } = outcome;
+    const { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers } = outcome;
     if (freshTarget.inVarCloud) {
       if (reached2) {
         deleteVarBeerFromCloud(activeLeagueId, beerId);
@@ -3631,6 +3661,8 @@ if (isSubmittingBeerRef.current) return;
         saveVarBeerToCloud(activeLeagueId, { ...freshTarget, approvals: newApprovals });
       }
     }
+    extraRemovedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, b.id); });
+    extraModifiedBeers.forEach(b => saveVarBeerToCloud(activeLeagueId, b));
 
     if (reached2 && freshTarget.photoUrl) {
       savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, freshTarget.photoUrl).then(polaroid => {
@@ -3653,7 +3685,7 @@ if (isSubmittingBeerRef.current) return;
   };
 
   // --- SALA VAR: IL PROPRIETARIO RITIRA/CANCELLA LA PROPRIA FOTO CARICATA PER ERRORE ---
-  const handleDeleteOwnBeer = (beerItem) => {
+  const handleDeleteOwnBeer = async (beerItem) => {
     if (!beerItem || !activeLeagueId) return;
     if (beerItem.playerId !== currentUser.id) {
       showToast('⚠️ Solo chi ha scattato la foto può ritirarla!', 'warning');
@@ -3664,23 +3696,33 @@ if (isSubmittingBeerRef.current) return;
       return;
     }
 
-    const nowMs = Date.now();
-    if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
-    const participants = (beerItem.participants && beerItem.participants.length > 0)
-      ? beerItem.participants
-      : [{ id: beerItem.playerId, isCaptainBeer: Boolean(beerItem.isCaptainBeer) }];
-    const participantMap = new Map(participants.map(p => [p.id, p]));
+    let rejectReason = null;
+    let deletedTarget = null;
 
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updatedFeed = (l.feed || []).filter(item => item.id !== beerItem.id);
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const freshTarget = (freshLeague.feed || []).find(item => item.id === beerItem.id);
+      if (!freshTarget) {
+        rejectReason = 'gone';
+        return null;
+      }
+      if ((freshTarget.varVotes || []).length > 0) {
+        rejectReason = 'var';
+        return null;
+      }
 
-      const updatedMembers = l.members.map(m => {
+      const nowMs = Date.now();
+      const participants = (freshTarget.participants && freshTarget.participants.length > 0)
+        ? freshTarget.participants
+        : [{ id: freshTarget.playerId, isCaptainBeer: Boolean(freshTarget.isCaptainBeer) }];
+      const participantMap = new Map(participants.map(p => [p.id, p]));
+      const updatedFeed = (freshLeague.feed || []).filter(item => item.id !== freshTarget.id);
+
+      const updatedMembers = (freshLeague.members || []).map(m => {
         const part = participantMap.get(m.id);
         if (!part) return m;
 
         const mOtherBeersInVar = updatedFeed.filter(b => isUserInBeerGroup(b, m.id) && b.createdAtMs);
-        const mHistoryBeers = (l.history || []).filter(h => h.playerId === m.id && h.timestampMs && !h.isPenalty);
+        const mHistoryBeers = (freshLeague.history || []).filter(h => h.playerId === m.id && h.timestampMs && !h.isPenalty);
         const latestPrevMs = [
           ...mOtherBeersInVar.map(b => Number(b.createdAtMs)),
           ...mHistoryBeers.map(h => Number(h.timestampMs))
@@ -3688,13 +3730,13 @@ if (isSubmittingBeerRef.current) return;
 
         const currentStreak = getActiveSessionStreak(m, nowMs);
         const nextStreak = Math.max(0, currentStreak - 1);
-        const { updatedMission } = applyMissionVarDecision(m, beerItem.id, 'remove', nowMs);
+        const { updatedMission } = applyMissionVarDecision(m, freshTarget.id, 'remove', nowMs);
 
         return {
           ...m,
           dailyCount: nextStreak,
           lastDrinkAtMs: nextStreak > 0 ? (latestPrevMs || m.lastDrinkAtMs) : latestPrevMs,
-          rumenoUntil: beerItem.isRumeno ? null : m.rumenoUntil,
+          rumenoUntil: freshTarget.isRumeno ? null : m.rumenoUntil,
           activeMission: updatedMission,
           captainBeersSubmitted: part.isCaptainBeer
             ? Math.max(0, (m.captainBeersSubmitted || 1) - 1)
@@ -3702,11 +3744,19 @@ if (isSubmittingBeerRef.current) return;
         };
       });
 
-      const updated = { ...l, feed: updatedFeed, members: updatedMembers };
-      pushLeagueToCloud(updated);
-      return updated;
-    }));
+      deletedTarget = freshTarget;
+      return { ...freshLeague, feed: updatedFeed, members: updatedMembers };
+    });
 
+    if (rejectReason === 'var') {
+      return showToast('🚨 Troppo tardi! Un amico ha appena chiamato il VAR su questa foto!', 'danger');
+    }
+    if (rejectReason === 'gone') {
+      return showToast('ℹ️ Questa foto è già stata giudicata in Sala VAR!', 'warning');
+    }
+    if (!saved || !deletedTarget) return;
+
+    if (deletedTarget.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, deletedTarget.id);
     showToast('🗑️ Foto ritirata! Contatori e tappa missione riportati indietro (-1).', 'warning');
   };
 
@@ -3719,53 +3769,59 @@ if (isSubmittingBeerRef.current) return;
     setVarModalBeer(beerItem);
   };
 
-  const handleConfirmVarCall = () => {
+  const handleConfirmVarCall = async () => {
     if (!varModalBeer || !activeLeagueId) return;
+    const targetBeerId = varModalBeer.id;
     const opt = VAR_PENALTY_OPTIONS.find(o => o.id === selectedPenaltyId) || VAR_PENALTY_OPTIONS[1];
-    const votes = [...(varModalBeer.varVotes || []), { voterId: currentUser.id, voterName: currentUser.username, reasonId: opt.id, reasonLabel: opt.label }];
-    const reached2 = votes.length >= 2;
     const malus = Number(opt.penaltyPts);
-if (varModalBeer.inVarCloud) {
-      if (reached2) {
-        deleteVarBeerFromCloud(activeLeagueId, varModalBeer.id);
-      } else {
-        saveVarBeerToCloud(activeLeagueId, { ...varModalBeer, varVotes: votes });
-      }
-    }
-    const participants = (varModalBeer.participants && varModalBeer.participants.length > 0)
-      ? varModalBeer.participants
-      : [{ id: varModalBeer.playerId, name: varModalBeer.playerName, isCaptainBeer: Boolean(varModalBeer.isCaptainBeer) }];
-    const participantMap = new Map(participants.map(p => [p.id, p]));
+    setVarModalBeer(null);
 
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
+    let outcome = null;
+
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const freshTarget = (freshLeague.feed || []).find(item => item.id === targetBeerId);
+      if (!freshTarget) return null;
+      if ((freshTarget.varVotes || []).some(v => v.voterId === currentUser.id)) return null;
+      if ((freshTarget.approvals || []).includes(currentUser.id)) return null;
+
+      const votes = [
+        ...(freshTarget.varVotes || []),
+        { voterId: currentUser.id, voterName: currentUser.username, reasonId: opt.id, reasonLabel: opt.label }
+      ];
+      const reached2 = votes.length >= 2;
       const nowMs = Date.now();
-      const updatedFeed = reached2
-        ? (l.feed || []).filter(item => item.id !== varModalBeer.id)
-        : (l.feed || []).map(item => item.id === varModalBeer.id ? { ...item, varVotes: votes } : item);
 
-      // Con 2 voti VAR il malus colpisce tutti i taggati e rimuove la birra bocciata dalla missione!
-      const updatedMembers = reached2 ? l.members.map(m => {
+      const participants = (freshTarget.participants && freshTarget.participants.length > 0)
+        ? freshTarget.participants
+        : [{ id: freshTarget.playerId, name: freshTarget.playerName, isCaptainBeer: Boolean(freshTarget.isCaptainBeer) }];
+      const participantMap = new Map(participants.map(p => [p.id, p]));
+
+      const updatedFeed = reached2
+        ? (freshLeague.feed || []).filter(item => item.id !== targetBeerId)
+        : (freshLeague.feed || []).map(item => item.id === targetBeerId ? { ...item, varVotes: votes } : item);
+
+      const updatedMembers = reached2 ? (freshLeague.members || []).map(m => {
         const part = participantMap.get(m.id);
         if (!part) return m;
         const curStreak = getActiveSessionStreak(m, nowMs);
-        const { updatedMission } = applyMissionVarDecision(m, varModalBeer.id, 'remove', nowMs);
+        const { updatedMission } = applyMissionVarDecision(m, targetBeerId, 'remove', nowMs);
         return {
           ...m,
           points: Number((m.points - malus).toFixed(1)),
           weekendPts: Number(((m.weekendPts || 0) - malus).toFixed(1)),
           dailyCount: Math.max(0, curStreak - 1),
+          rumenoUntil: freshTarget.isRumeno ? null : m.rumenoUntil,
           activeMission: updatedMission,
           captainBeersSubmitted: part.isCaptainBeer ? Math.max(0, (m.captainBeersSubmitted || 1) - 1) : m.captainBeersSubmitted,
           yellowCards: opt.id === 'yellow' ? (m.yellowCards || 0) + 1 : (m.yellowCards || 0),
           simulations: opt.id === 'simulation' ? (m.simulations || 0) + 1 : (m.simulations || 0),
           redCards: opt.id === 'red' ? (m.redCards || 0) + 1 : (m.redCards || 0)
         };
-      }) : l.members;
+      }) : (freshLeague.members || []);
 
       const penaltyMemories = reached2
         ? participants.map(part => ({
-            id: `pen_var_${varModalBeer.id}_${part.id}`,
+            id: `pen_var_${targetBeerId}_${part.id}`,
             playerId: part.id,
             playerName: part.name,
             beerName: `Sanzione VAR (${opt.id})`,
@@ -3778,13 +3834,22 @@ if (varModalBeer.inVarCloud) {
           }))
         : [];
 
-      const updatedHistory = penaltyMemories.length > 0 ? [...penaltyMemories, ...(l.history || [])] : (l.history || []);
-      const draft = { ...l, feed: updatedFeed, members: updatedMembers, history: updatedHistory };
-      pushLeagueToCloud(draft);
-      return draft;
-    }));
+      const updatedHistory = penaltyMemories.length > 0 ? [...penaltyMemories, ...(freshLeague.history || [])] : (freshLeague.history || []);
+      outcome = { freshTarget, votes, reached2, participants };
+      return { ...freshLeague, feed: updatedFeed, members: updatedMembers, history: updatedHistory };
+    });
 
-    setVarModalBeer(null);
+    if (!saved || !outcome) return;
+
+    const { freshTarget, votes, reached2, participants } = outcome;
+    if (freshTarget.inVarCloud) {
+      if (reached2) {
+        deleteVarBeerFromCloud(activeLeagueId, targetBeerId);
+      } else {
+        saveVarBeerToCloud(activeLeagueId, { ...freshTarget, varVotes: votes });
+      }
+    }
+
     if (reached2) {
       showToast(
         participants.length > 1
@@ -4551,19 +4616,14 @@ if (varModalBeer.inVarCloud) {
                       setCurrentUser(updated);
                       setAccounts(prev => prev.map(a => a.id === currentUser.id ? updated : a));
 
-                      setLeagues(prev => prev.map(l => {
-                        const isMatch = (m) => m.id === currentUser.id || m.name?.toLowerCase() === currentUser.username?.toLowerCase();
-                        const hasUser = (l.members || []).some(isMatch);
-                        if (!hasUser) return l;
-
-                        const updatedL = {
-                          ...l,
-                          members: (l.members || []).map(m => isMatch(m) ? { ...m, glassType: g.id } : m),
-                          feed: (l.feed || []).map(item => (item.playerId === currentUser.id || item.playerName?.toLowerCase() === currentUser.username?.toLowerCase()) ? { ...item, glassType: g.id } : item)
-                        };
-                        pushLeagueToCloud(updatedL);
-                        return updatedL;
-                      }));
+                     const isMatch = (m) => m.id === currentUser.id || m.name?.toLowerCase() === currentUser.username?.toLowerCase();
+                      leagues.filter(l => (l.members || []).some(isMatch)).forEach(l => {
+                        updateLeagueSafelyOnCloud(l.id, (freshLeague) => ({
+                          ...freshLeague,
+                          members: (freshLeague.members || []).map(m => isMatch(m) ? { ...m, glassType: g.id } : m),
+                          feed: (freshLeague.feed || []).map(item => (item.playerId === currentUser.id || item.playerName?.toLowerCase() === currentUser.username?.toLowerCase()) ? { ...item, glassType: g.id } : item)
+                        }));
+                      });
 
                       setShowGlassPicker(false);
                       showToast(`🍺 Immagine profilo aggiornata: ${g.shortName}!`, 'success');
@@ -6211,23 +6271,17 @@ if (varModalBeer.inVarCloud) {
                         onClick={() => {
                           const isBenchNow = getMemberStreakLevel(inspectedMember, Date.now()) === 'bench';
                           const targetId = inspectedMember.id;
-                          setLeagues(prev => prev.map(l => {
-                            if (l.id !== activeLeagueId) return l;
-                            const updated = {
-                              ...l,
-                              members: (l.members || []).map(m => {
-                                if (m.id !== targetId) return m;
-                                return {
-                                  ...m,
-                                  dailyCount: 0,
-                                  lastDrinkAtMs: isBenchNow
-                                    ? Date.now()
-                                    : Date.now() - (6 * 24 * 60 * 60 * 1000)
-                                };
-                              })
-                            };
-                            pushLeagueToCloud(updated);
-                            return updated;
+                        updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+                            ...freshLeague,
+                            members: (freshLeague.members || []).map(m =>
+                              m.id !== targetId ? m : {
+                                ...m,
+                                dailyCount: 0,
+                                lastDrinkAtMs: isBenchNow
+                                  ? Date.now()
+                                  : Date.now() - (6 * 24 * 60 * 60 * 1000)
+                              }
+                            )
                           }));
                           showToast(
                             isBenchNow
@@ -6249,16 +6303,18 @@ if (varModalBeer.inVarCloud) {
                           if (!window.confirm(`⚠️ Vuoi davvero espellere definitivamente "${inspectedMember.name}" dalla lega?`)) return;
                           const targetId = inspectedMember.id;
                           const targetName = inspectedMember.name;
-                          setLeagues(prev => prev.map(l => {
-                            if (l.id !== activeLeagueId) return l;
-                            const updated = {
-                              ...l,
-                              members: (l.members || []).filter(m => m.id !== targetId),
-                              feed: (l.feed || []).filter(f => f.playerId !== targetId)
+                          updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+                            (freshLeague.feed || []).forEach(f => {
+                              if (f.playerId === targetId && f.inVarCloud) {
+                                deleteVarBeerFromCloud(activeLeagueId, f.id);
+                              }
+                            });
+                            return {
+                              ...freshLeague,
+                              members: (freshLeague.members || []).filter(m => m.id !== targetId),
+                              feed: (freshLeague.feed || []).filter(f => f.playerId !== targetId)
                             };
-                            pushLeagueToCloud(updated);
-                            return updated;
-                          }));
+                          });
                           setInspectedMemberId(null);
                           showToast(`🚫 ${targetName} è stato espulso dalla lega.`, 'warning');
                         }}
@@ -7006,7 +7062,7 @@ if (varModalBeer.inVarCloud) {
             {(() => {
               const hasSisalAlert = (activeLeague.sisalChallenges || []).some(ch => {
                 if (!ch || !currentUser) return false;
-                const isOppTurn = ch.opponentId === currentUser.id && ch.status === 'pending_opponent' && ch.opponentScore === null;
+                const isOppTurn = ch.opponentId === currentUser.id && ch.status === 'pending_opponent' && ch.opponentScore == null;
                 const isNewlyCompleted = ch.status === 'completed' && ch.completedAtMs && (Date.now() - Number(ch.completedAtMs)) < 12 * 3600000;
                 return isOppTurn || isNewlyCompleted;
               });
