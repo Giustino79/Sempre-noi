@@ -130,9 +130,127 @@ const filterActiveGazzettaNews = (newsList, nowMs = Date.now()) => {
     .slice(0, 30);
 };
 
+// --- TEMA NATALIZIO AUTOMATICO (1 DICEMBRE -> 6 GENNAIO) ---
+const isChristmasSeason = () => {
+  const now = new Date();
+  const m = now.getMonth(); // 11 = Dicembre, 0 = Gennaio
+  const d = now.getDate();
+  return m === 11 || (m === 0 && d <= 6);
+};
+
+function SantaHatOverlay({ className = '' }) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      className={`pointer-events-none absolute z-30 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] ${className}`}
+    >
+      {/* Corpo rosso del cappello piegato a sinistra */}
+      <path
+        d="M11 31 C13 17, 24 8, 35 12 C30 14, 24 18, 17 26 L10 25 C7 22, 11 10, 23 8 C33 6, 40 16, 40 31 Z"
+        fill="#dc2626"
+        stroke="#7f1d1d"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* Riflesso rosso acceso */}
+      <path
+        d="M18 14 C24 10, 31 11, 35 19"
+        stroke="#fca5a5"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        fill="none"
+        opacity="0.55"
+      />
+      {/* Pompon bianco morbido sulla punta */}
+      <circle cx="9.5" cy="24" r="5" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1.2" />
+      <circle cx="8" cy="22.5" r="1.6" fill="#ffffff" />
+      {/* Bordo bianco in pelliccia */}
+      <rect x="8" y="29" width="34" height="8.5" rx="4.2" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.3" />
+      <path d="M12 32.5 H38" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ChristmasLightsGarland() {
+  const bulbs = [
+    { x: 18, y: 12, color: '#fbbf24', glow: 'rgba(251,191,36,0.85)', cls: 'sn-xmas-a' },
+    { x: 52, y: 15, color: '#ef4444', glow: 'rgba(239,68,68,0.85)', cls: 'sn-xmas-b' },
+    { x: 86, y: 11, color: '#10b981', glow: 'rgba(16,185,129,0.85)', cls: 'sn-xmas-a' },
+    { x: 120, y: 15, color: '#38bdf8', glow: 'rgba(56,189,248,0.85)', cls: 'sn-xmas-b' },
+    { x: 155, y: 12, color: '#fbbf24', glow: 'rgba(251,191,36,0.85)', cls: 'sn-xmas-a' },
+    { x: 190, y: 15, color: '#ef4444', glow: 'rgba(239,68,68,0.85)', cls: 'sn-xmas-b' },
+    { x: 225, y: 12, color: '#10b981', glow: 'rgba(16,185,129,0.85)', cls: 'sn-xmas-a' },
+    { x: 260, y: 15, color: '#fbbf24', glow: 'rgba(251,191,36,0.85)', cls: 'sn-xmas-b' },
+    { x: 294, y: 11, color: '#38bdf8', glow: 'rgba(56,189,248,0.85)', cls: 'sn-xmas-a' },
+    { x: 328, y: 15, color: '#ef4444', glow: 'rgba(239,68,68,0.85)', cls: 'sn-xmas-b' },
+    { x: 362, y: 12, color: '#10b981', glow: 'rgba(16,185,129,0.85)', cls: 'sn-xmas-a' }
+  ];
+
+  return (
+    <div className="pointer-events-none absolute left-0 right-0 -bottom-4 !mt-0 z-30 overflow-visible">
+      <style>{`
+        @keyframes snXmasPulse {
+          0%, 100% { opacity: 0.45; }
+          50% { opacity: 1; }
+        }
+        .sn-xmas-a { animation: snXmasPulse 1.8s infinite ease-in-out; }
+        .sn-xmas-b { animation: snXmasPulse 1.8s infinite ease-in-out 0.9s; }
+      `}</style>
+      <svg viewBox="0 0 380 24" className="w-full h-5 overflow-visible">
+        {/* Filo festone scuro ondulato */}
+        <path
+          d="M0 3 Q35 12 70 4 Q105 13 140 4 Q175 13 210 4 Q245 13 280 4 Q315 13 350 4 Q366 9 380 3"
+          fill="none"
+          stroke="#1e293b"
+          strokeWidth="2.2"
+        />
+        <path
+          d="M0 3 Q35 12 70 4 Q105 13 140 4 Q175 13 210 4 Q245 13 280 4 Q315 13 350 4 Q366 9 380 3"
+          fill="none"
+          stroke="#065f46"
+          strokeWidth="1"
+          opacity="0.85"
+        />
+        {bulbs.map((b, idx) => (
+          <g key={idx}>
+            <rect x={b.x - 2} y={b.y - 5} width="4" height="3.5" rx="0.8" fill="#334155" />
+            <circle cx={b.x} cy={b.y + 2} r="6.5" fill={b.glow} opacity="0.35" className={b.cls} />
+            <ellipse cx={b.x} cy={b.y + 2} rx="3.1" ry="4.4" fill={b.color} className={b.cls} />
+            <circle cx={b.x - 1} cy={b.y + 0.5} r="1" fill="#ffffff" opacity="0.85" />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function PodiumSnowCap() {
+  return (
+    <svg
+      viewBox="0 0 120 20"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute -top-1.5 left-0 right-0 w-full h-4 z-10 drop-shadow-[0_2px_3px_rgba(15,23,42,0.5)]"
+    >
+      <path
+        d="M1 8 C6 1, 20 1, 32 4 C44 1, 62 0, 78 4 C92 1, 110 1, 119 8 L119 12 C112 16, 105 11, 98 14 C90 18, 82 11, 72 13 C62 15, 55 19, 45 13 C36 10, 29 17, 20 13 C12 10, 6 15, 1 11 Z"
+        fill="#f8fafc"
+      />
+      <path
+        d="M3 10 C10 14, 15 9, 22 12 C30 15, 37 9, 46 12 C56 17, 63 13, 73 12 C83 10, 91 16, 99 13 C106 10, 112 14, 117 11"
+        fill="none"
+        stroke="#bae6fd"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        opacity="0.8"
+      />
+    </svg>
+  );
+}
+
 // --- LOGO UFFICIALE NON DEFORMATO ---
 function SempreNoiLogo({ size = "md" }) {
   const [imgError, setImgError] = useState(false);
+  const showXmas = isChristmasSeason();
   const sizeClasses = {
     sm: "w-10 h-10",
     md: "w-12 h-12",
@@ -140,29 +258,32 @@ function SempreNoiLogo({ size = "md" }) {
   }[size] || "w-12 h-12";
 
   return (
-    <div className={`${sizeClasses} aspect-square rounded-full overflow-hidden border-2 border-amber-400 bg-slate-900 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0`}>
-      {!imgError ? (
-        <img
-          src="/logo.jpg"
-          alt="Sempre Noi Logo"
-          className="w-full h-full object-cover aspect-square"
-          onError={() => setImgError(true)}
-        />
-      ) : (
-        <svg viewBox="0 0 64 64" className="w-full h-full p-1.5" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M32 6V12M24 9L27 14M40 9L37 14" stroke="#FBBF24" strokeWidth="2.5" strokeLinecap="round"/>
-          <g transform="rotate(-10 22 32)">
-            <rect x="13" y="20" width="15" height="22" rx="3" fill="#F59E0B" stroke="#FEF3C7" strokeWidth="2"/>
-            <path d="M13 24H9C7.5 24 7 25.5 7 27.5V34.5C7 36.5 7.5 38 9 38H13" stroke="#FEF3C7" strokeWidth="2.5"/>
-            <path d="M12 20C12 16 15.5 14 20.5 14C25.5 14 29 16 29 20H12Z" fill="#FFFBEB"/>
-          </g>
-          <g transform="rotate(10 42 32)">
-            <rect x="36" y="20" width="15" height="22" rx="3" fill="#F59E0B" stroke="#FEF3C7" strokeWidth="2"/>
-            <path d="M51 24H55C56.5 24 57 25.5 57 27.5V34.5C57 36.5 56.5 38 55 38H51" stroke="#FEF3C7" strokeWidth="2.5"/>
-            <path d="M35 20C35 16 38.5 14 43.5 14C48.5 14 52 16 52 20H35Z" fill="#FFFBEB"/>
-          </g>
-        </svg>
-      )}
+    <div className={`${sizeClasses} relative aspect-square shrink-0`}>
+      <div className="w-full h-full rounded-full overflow-hidden border-2 border-amber-400 bg-slate-900 flex items-center justify-center shadow-lg shadow-amber-500/20">
+        {!imgError ? (
+          <img
+            src="/logo.jpg"
+            alt="Sempre Noi Logo"
+            className="w-full h-full object-cover aspect-square"
+            onError={() => setImgError(true)}
+          />
+        ) : (
+          <svg viewBox="0 0 64 64" className="w-full h-full p-1.5" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M32 6V12M24 9L27 14M40 9L37 14" stroke="#FBBF24" strokeWidth="2.5" strokeLinecap="round"/>
+            <g transform="rotate(-10 22 32)">
+              <rect x="13" y="20" width="15" height="22" rx="3" fill="#F59E0B" stroke="#FEF3C7" strokeWidth="2"/>
+              <path d="M13 24H9C7.5 24 7 25.5 7 27.5V34.5C7 36.5 7.5 38 9 38H13" stroke="#FEF3C7" strokeWidth="2.5"/>
+              <path d="M12 20C12 16 15.5 14 20.5 14C25.5 14 29 16 29 20H12Z" fill="#FFFBEB"/>
+            </g>
+            <g transform="rotate(10 42 32)">
+              <rect x="36" y="20" width="15" height="22" rx="3" fill="#F59E0B" stroke="#FEF3C7" strokeWidth="2"/>
+              <path d="M51 24H55C56.5 24 57 25.5 57 27.5V34.5C57 36.5 56.5 38 55 38H51" stroke="#FEF3C7" strokeWidth="2.5"/>
+              <path d="M35 20C35 16 38.5 14 43.5 14C48.5 14 52 16 52 20H35Z" fill="#FFFBEB"/>
+            </g>
+          </svg>
+        )}
+      </div>
+      {showXmas && <SantaHatOverlay className="-top-[26%] -left-[18%] w-[68%] h-[68%] -rotate-12" />}
     </div>
   );
 }
@@ -862,6 +983,9 @@ function BeerGlassAvatar({ type = 'weiss', size = 'md', isRumeno = false, crushe
             </g>
           )}
         </svg>
+      )}
+      {isChristmasSeason() && (
+        <SantaHatOverlay className="-top-[22%] -left-[16%] w-[64%] h-[64%] -rotate-12" />
       )}
     </div>
   );
@@ -4671,6 +4795,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
               </div>
             </div>
           )}
+          {isChristmasSeason() && <ChristmasLightsGarland />}
         </header>
 
         {/* CONTENUTO CENTRALE */}
@@ -4722,12 +4847,13 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 items-end text-center pt-2">
+                <div className="grid grid-cols-3 gap-1.5 items-end text-center pt-3.5">
                   {sortedMembers[1] && (
                     <div
                       onClick={() => setInspectedMemberId(sortedMembers[1].id)}
-                      className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-xl p-2 flex flex-col items-center cursor-pointer transition active:scale-95"
+                      className="relative bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-xl p-2 flex flex-col items-center cursor-pointer transition active:scale-95"
                     >
+                      {isChristmasSeason() && <PodiumSnowCap />}
                       <span className="text-[9px] font-black bg-slate-300 text-slate-950 px-1.5 rounded mb-1.5">P2</span>
                       <BeerGlassAvatar
                         type={sortedMembers[1].glassType}
@@ -4744,10 +4870,11 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                   {sortedMembers[0] && (
                     <div
                       onClick={() => setInspectedMemberId(sortedMembers[0].id)}
-                      className="bg-amber-500/15 hover:bg-amber-500/25 border-2 border-amber-400 rounded-xl p-2.5 flex flex-col items-center -translate-y-1 shadow-lg cursor-pointer transition active:scale-95"
+                      className="relative bg-amber-500/15 hover:bg-amber-500/25 border-2 border-amber-400 rounded-xl p-2.5 flex flex-col items-center -translate-y-1 shadow-lg cursor-pointer transition active:scale-95"
                     >
+                      {isChristmasSeason() && <PodiumSnowCap />}
                       <span className="text-[9px] font-black bg-amber-400 text-slate-950 px-2 rounded mb-1.5">LEADER</span>
-                     <BeerGlassAvatar
+                      <BeerGlassAvatar
                         type={sortedMembers[0].glassType}
                         size="md"
                         crushed={isCrushedCanActive(sortedMembers[0])}
@@ -4762,8 +4889,9 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                   {sortedMembers[2] && (
                     <div
                       onClick={() => setInspectedMemberId(sortedMembers[2].id)}
-                      className="bg-slate-900/90 hover:bg-slate-800 border border-amber-700/50 rounded-xl p-2 flex flex-col items-center cursor-pointer transition active:scale-95"
+                      className="relative bg-slate-900/90 hover:bg-slate-800 border border-amber-700/50 rounded-xl p-2 flex flex-col items-center cursor-pointer transition active:scale-95"
                     >
+                      {isChristmasSeason() && <PodiumSnowCap />}
                       <span className="text-[9px] font-black bg-amber-700 text-white px-1.5 rounded mb-1.5">P3</span>
                       <BeerGlassAvatar
                         type={sortedMembers[2].glassType}
