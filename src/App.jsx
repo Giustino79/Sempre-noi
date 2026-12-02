@@ -1314,9 +1314,7 @@ const settleExpiredCaptainsInLeague = (leagueObj, nowMs) => {
 
   const rawGazzetta = leagueObj.gazzetta || [];
   let currentGazzetta = filterActiveGazzettaNews(rawGazzetta, nowMs);
-  if (currentGazzetta.length !== rawGazzetta.length) {
-    changed = true;
-  }
+  
 
   const prevSorted = [...(leagueObj.members || [])].sort((a, b) => b.points - a.points);
   const prevLeader = prevSorted[0];
@@ -1719,6 +1717,9 @@ const [bonusSempreNoi, setBonusSempreNoi] = useState(false);
 const syncVersionRef = useRef(0);
   const activeWritesRef = useRef(0);
   const isFetchingCloudRef = useRef(false);
+  const isSettlingRef = useRef(false);
+  const isSubmittingBeerRef = useRef(false);
+  const [hasSyncedCloud, setHasSyncedCloud] = useState(!cleanDbUrl);
 
   const saveVarBeerToCloud = async (leagueId, beerObj) => {
     if (!cleanDbUrl || !leagueId || !beerObj?.id) return false;
@@ -1777,6 +1778,85 @@ const syncVersionRef = useRef(0);
     }
   };
 
+  // Legge sempre prima i dati freschi da Firebase, applica la modifica sopra e salva (zero sovrascritture!)
+  const updateLeagueSafelyOnCloud = async (leagueId, transformFn) => {
+    if (!leagueId) return null;
+
+    if (!cleanDbUrl) {
+      let localRes = null;
+      setLeagues(prev => prev.map(l => {
+        if (l.id !== leagueId) return l;
+        localRes = transformFn(l);
+        return localRes || l;
+      }));
+      return localRes;
+    }
+
+    syncVersionRef.current += 1;
+    activeWritesRef.current += 1;
+    try {
+      const [res, varRes] = await Promise.all([
+        fetch(`${cleanDbUrl}/leagues/${leagueId}.json`),
+        fetch(`${cleanDbUrl}/varFeed/${leagueId}.json`)
+      ]);
+      if (!res.ok) return null;
+
+      const cloudLeague = await res.json();
+      const cloudVarObj = varRes.ok ? await varRes.json() : null;
+      if (!cloudLeague || !cloudLeague.id || cloudLeague.deleted) return null;
+
+      const cloudVarItems = Object.values(cloudVarObj || {})
+        .filter(item => item && item.id)
+        .map(item => ({
+          ...item,
+          inVarCloud: true,
+          approvals: item.approvals || [],
+          varVotes: item.varVotes || []
+        }));
+
+      const legacyFeedItems = (cloudLeague.feed || [])
+        .filter(item => item && item.id && !cloudVarItems.some(v => v.id === item.id))
+        .map(item => ({
+          ...item,
+          approvals: item.approvals || [],
+          varVotes: item.varVotes || []
+        }));
+
+      const freshLeague = {
+        ...cloudLeague,
+        members: cloudLeague.members || [],
+        history: cloudLeague.history || [],
+        sisalChallenges: cloudLeague.sisalChallenges || [],
+        gazzetta: filterActiveGazzettaNews(cloudLeague.gazzetta || [], Date.now()),
+        feed: [...cloudVarItems, ...legacyFeedItems].sort(
+          (a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)
+        )
+      };
+
+      const updatedLeague = transformFn(freshLeague);
+      if (!updatedLeague) return null;
+
+      const payload = {
+        ...updatedLeague,
+        feed: (updatedLeague.feed || []).filter(item => item && !item.inVarCloud)
+      };
+
+      const putRes = await fetch(`${cleanDbUrl}/leagues/${leagueId}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!putRes.ok) return null;
+
+      setLeagues(prev => prev.map(l => (l.id === leagueId ? updatedLeague : l)));
+      return updatedLeague;
+    } catch (e) {
+      return null;
+    } finally {
+      activeWritesRef.current = Math.max(0, activeWritesRef.current - 1);
+    }
+  };
+
   const fetchAllLeaguesFromCloud = async () => {
     if (!cleanDbUrl || isFetchingCloudRef.current || activeWritesRef.current > 0) return null;
     isFetchingCloudRef.current = true;
@@ -1792,10 +1872,10 @@ const syncVersionRef = useRef(0);
       const varFeedData = await varRes.json();
       if (!data) return null;
 
-      // Se l'utente ha appena fatto una modifica mentre scaricavamo, scarta la risposta vecchia
       if (syncVersionRef.current !== versionAtStart || activeWritesRef.current > 0) return null;
 
       const nowMs = Date.now();
+      const liveWeekKey = getCurrentWeekKey();
       const rawValues = Object.values(data);
       const deletedIds = new Set(rawValues.filter(l => l && l.deleted).map(l => l.id));
 
@@ -1862,8 +1942,8 @@ const syncVersionRef = useRef(0);
             const lm = (localItem?.members || []).find(m => m.id === cm.id);
             if (!lm) return cm;
             const useLocalSisal =
-              lm.sisalWeekKey === currentWeekKey &&
-              (cm.sisalWeekKey !== currentWeekKey || Number(lm.sisalWeekCount || 0) > Number(cm.sisalWeekCount || 0));
+              lm.sisalWeekKey === liveWeekKey &&
+              (cm.sisalWeekKey !== liveWeekKey || Number(lm.sisalWeekCount || 0) > Number(cm.sisalWeekCount || 0));
             return useLocalSisal
               ? { ...cm, sisalWeekKey: lm.sisalWeekKey, sisalWeekCount: lm.sisalWeekCount }
               : cm;
@@ -1879,6 +1959,7 @@ const syncVersionRef = useRef(0);
       });
 
       setActiveLeagueId(currentId => (currentId && deletedIds.has(currentId) ? null : currentId));
+      setHasSyncedCloud(true);
       return cloudList;
     } catch (e) {
       return null;
@@ -1891,7 +1972,14 @@ const syncVersionRef = useRef(0);
     if (!cleanDbUrl) return;
     fetchAllLeaguesFromCloud();
     const interval = setInterval(fetchAllLeaguesFromCloud, 3000);
-    return () => clearInterval(interval);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchAllLeaguesFromCloud();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const activeLeague = leagues.find(l => l.id === activeLeagueId);
@@ -1923,31 +2011,44 @@ const syncVersionRef = useRef(0);
   }, [showGazzettaModal, activeLeague?.id, latestGazzettaNews?.id]);
 
   useEffect(() => {
-    if (!activeLeague) return;
-    const { updatedLeague, changed, events } = settleExpiredCaptainsInLeague(activeLeague, clockTick);
-    if (changed) {
-      setLeagues(prev => prev.map(l => l.id === activeLeague.id ? updatedLeague : l));
-      pushLeagueToCloud(updatedLeague);
-      const removedBeers = (activeLeague.feed || []).filter(
-        oldB => !(updatedLeague.feed || []).some(newB => newB.id === oldB.id)
+    if (!activeLeague || !hasSyncedCloud || isSettlingRef.current || activeWritesRef.current > 0 || isFetchingCloudRef.current) return;
+    const { changed } = settleExpiredCaptainsInLeague(activeLeague, clockTick);
+    if (!changed) return;
+
+    isSettlingRef.current = true;
+    const targetLeagueId = activeLeague.id;
+    let settledEvents = [];
+    let removedVarBeers = [];
+    let modifiedVarBeers = [];
+
+    updateLeagueSafelyOnCloud(targetLeagueId, (freshLeague) => {
+      const freshCheck = settleExpiredCaptainsInLeague(freshLeague, Date.now());
+      if (!freshCheck.changed) return null;
+      settledEvents = freshCheck.events || [];
+      removedVarBeers = (freshLeague.feed || []).filter(
+        oldB => !(freshCheck.updatedLeague.feed || []).some(newB => newB.id === oldB.id)
       );
-      removedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeague.id, b.id); });
-      (updatedLeague.feed || []).forEach(newB => {
-        const oldB = (activeLeague.feed || []).find(b => b.id === newB.id);
-        if (newB.inVarCloud && oldB && (oldB.participants?.length || 0) !== (newB.participants?.length || 0)) {
-          saveVarBeerToCloud(activeLeague.id, newB);
-        }
+      modifiedVarBeers = (freshCheck.updatedLeague.feed || []).filter(newB => {
+        const oldB = (freshLeague.feed || []).find(b => b.id === newB.id);
+        return newB.inVarCloud && oldB && (oldB.participants?.length || 0) !== (newB.participants?.length || 0);
       });
-      if (events.length > 0) {
-        const ev = events[0];
+      return freshCheck.updatedLeague;
+    }).then((savedLeague) => {
+      if (!savedLeague) return;
+      removedVarBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(targetLeagueId, b.id); });
+      modifiedVarBeers.forEach(b => saveVarBeerToCloud(targetLeagueId, b));
+      if (settledEvents.length > 0) {
+        const ev = settledEvents[0];
         if (ev.type === 'success') {
           showToast(`👑 4 ore Concluse! ${ev.playerName} ha completato le 4/4 birre da Capitano: +${ev.pts} pt accreditati!`, 'success');
         } else {
           showToast(`🚨 4 ore Scadute! ${ev.playerName} si è fermato a ${ev.confirmedCount}/4 birre da Capitano: 0 punti per le birre e MALUS di -20 pt!`, 'danger');
         }
       }
-    }
-  }, [clockTick, activeLeague]);
+    }).finally(() => {
+      isSettlingRef.current = false;
+    });
+  }, [clockTick, activeLeague, hasSyncedCloud]);
 
  useEffect(() => { safeSetStorage('sempre_noi_accounts_db', accounts); }, [accounts]);
   useEffect(() => {
@@ -2735,13 +2836,14 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
     setTimeout(() => setCopiedType(null), 2500);
   };
 
-  const handleActivateCaptain = () => {
+const handleActivateCaptain = async () => {
     if (!activeLeagueId || !myMemberProfile) return;
     if (!captainWindowStatus.isOpen) return showToast(`🔒 ${captainWindowStatus.reason}`, 'danger');
     if (hasUsedCaptainThisWeek && !myMemberProfile.captainActive) return showToast('Bonus Capitano già usato questa settimana!', 'warning');
 
     const nowMs = Date.now();
     const expiresAtMs = nowMs + 4 * 60 * 60 * 1000;
+    const weekKeyNow = getCurrentWeekKey();
     const captainStartNews = {
       id: `news_cap_start_${currentUser.id}_${nowMs}`,
       category: `FASCIA AL BRACCIO: CAPITAN ${currentUser.username.toUpperCase()} SCENDE IN CAMPO!`,
@@ -2753,20 +2855,31 @@ if (beerItem.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, beerItem.id);
       createdAtMs: nowMs
     };
 
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        gazzetta: filterActiveGazzettaNews([captainStartNews, ...(l.gazzetta || [])], nowMs),
-        members: l.members.map(m => m.id === currentUser.id ? {
+    let alreadyUsedCloud = false;
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const freshMe = (freshLeague.members || []).find(m => m.id === currentUser.id);
+      if (!freshMe) return null;
+      if (freshMe.captainActive || freshMe.captainWeekUsed === weekKeyNow) {
+        alreadyUsedCloud = true;
+        return null;
+      }
+      return {
+        ...freshLeague,
+        gazzetta: filterActiveGazzettaNews([captainStartNews, ...(freshLeague.gazzetta || [])], nowMs),
+        members: (freshLeague.members || []).map(m => m.id === currentUser.id ? {
           ...m,
           captainActive: true, captainBeers: 0, captainBeersSubmitted: 0, captainVaultPoints: 0, captainVaultLiters: 0,
-          captainStartedAtMs: nowMs, captainExpiresAtMs: expiresAtMs, captainWeekUsed: currentWeekKey, captainUsedThisWeek: true
+          captainStartedAtMs: nowMs, captainExpiresAtMs: expiresAtMs, captainWeekUsed: weekKeyNow, captainUsedThisWeek: true
         } : m)
       };
-      pushLeagueToCloud(updated);
-      return updated;
-    }));
+    });
+
+    if (alreadyUsedCloud) {
+      return showToast('Bonus Capitano già attivato o usato questa settimana!', 'warning');
+    }
+    if (!saved) {
+      return showToast('⚠️ Connessione debole: impossibile attivare il Capitano ora, riprova!', 'danger');
+    }
     showToast('👑 Fascia da Capitano indossata! Timer 4h avviato e notizia inviata alla Gazzetta!', 'success');
   };
 
@@ -3155,7 +3268,7 @@ const [beerTypeTier, setBeerTypeTier] = useState('classica');
     showToast('🔄 Slot Machine resettata (God Mode)! Puoi rigirare.', 'success');
   };
 
- const handleAddBeer = (e) => {
+ const handleAddBeer = async (e) => {
     e.preventDefault();
     if (!capturedPhoto) return showToast('⚠️ Scatta la foto prima di confermare!', 'danger');
 
@@ -3319,18 +3432,19 @@ const [beerTypeTier, setBeerTypeTier] = useState('classica');
       varVotes: [],
       status: 'pending_var'
     };
-saveVarBeerToCloud(activeLeagueId, newBeer).then(ok => {
-      if (!ok) {
-        showToast('⚠️ Connessione debole: la foto non è arrivata al server! Riprova a caricarla.', 'danger');
+if (isSubmittingBeerRef.current) return;
+    isSubmittingBeerRef.current = true;
+    try {
+      const photoSaved = await saveVarBeerToCloud(activeLeagueId, newBeer);
+      if (!photoSaved) {
+        return showToast('⚠️ Connessione debole: la foto non è arrivata al server! Riprova a caricarla.', 'danger');
       }
-    });
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
-      const updated = {
-        ...l,
-        feed: [newBeer, ...(l.feed || [])],
-        gazzetta: filterActiveGazzettaNews([...newsItems, ...(l.gazzetta || [])], nowMs),
-        members: l.members.map(m => {
+
+      const leagueSaved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => ({
+        ...freshLeague,
+        feed: [newBeer, ...(freshLeague.feed || []).filter(f => f.id !== newBeerId)],
+        gazzetta: filterActiveGazzettaNews([...newsItems, ...(freshLeague.gazzetta || [])], nowMs),
+        members: (freshLeague.members || []).map(m => {
           const part = participantMap.get(m.id);
           if (!part) return m;
           const mPrevStreak = getActiveSessionStreak(m, nowMs);
@@ -3344,10 +3458,14 @@ saveVarBeerToCloud(activeLeagueId, newBeer).then(ok => {
             dailyCount: mPrevStreak + 1
           };
         })
-      };
-      pushLeagueToCloud(updated);
-      return updated;
-    }));
+      }));
+
+      if (!leagueSaved) {
+        return showToast('⚠️ Errore di sincronizzazione: riprova a inviare la birra.', 'danger');
+      }
+    } finally {
+      isSubmittingBeerRef.current = false;
+    }
 
     setBeerTitle('');
     setCapturedPhoto(null);
@@ -3366,7 +3484,7 @@ saveVarBeerToCloud(activeLeagueId, newBeer).then(ok => {
     setActiveTab('var');
   };
 
-  const handleApproveBeer = (beerId) => {
+  const handleApproveBeer = async (beerId) => {
     const target = (activeLeague?.feed || []).find(item => item.id === beerId);
     if (!target) return;
     if (isUserInBeerGroup(target, currentUser.id)) {
@@ -3374,59 +3492,45 @@ saveVarBeerToCloud(activeLeagueId, newBeer).then(ok => {
     }
     if ((target.approvals || []).includes(currentUser.id)) return;
 
-    const newApprovals = [...(target.approvals || []), currentUser.id];
-    const reached2 = newApprovals.length >= 2;
-if (target.inVarCloud) {
-      if (reached2) {
-        deleteVarBeerFromCloud(activeLeagueId, beerId);
-      } else {
-        saveVarBeerToCloud(activeLeagueId, { ...target, approvals: newApprovals });
-      }
-    }
-    const participants = (target.participants && target.participants.length > 0)
-      ? target.participants
-      : [{
-          id: target.playerId,
-          name: target.playerName,
-          glassType: target.glassType || 'weiss',
-          points: target.points,
-          isCaptainBeer: Boolean(target.isCaptainBeer),
-          captainSlot: target.captainSlot || null
-        }];
-    const participantMap = new Map(participants.map(p => [p.id, p]));
-    let missionUnlockedSummary = null;
-    if (reached2 && activeLeague) {
-      const checkNow = Date.now();
-      for (const m of (activeLeague.members || [])) {
-        if (!participantMap.has(m.id)) continue;
-        const { completedDef } = applyMissionVarDecision(m, beerId, 'approve', checkNow);
-        if (completedDef) {
-          missionUnlockedSummary = { playerName: m.name, title: completedDef.title, badge: completedDef.badgeLabel };
-          break;
-        }
-      }
-    }
+    let outcome = null;
 
-    setLeagues(prev => prev.map(l => {
-      if (l.id !== activeLeagueId) return l;
+    const saved = await updateLeagueSafelyOnCloud(activeLeagueId, (freshLeague) => {
+      const freshTarget = (freshLeague.feed || []).find(item => item.id === beerId);
+      if (!freshTarget) return null;
+      if ((freshTarget.approvals || []).includes(currentUser.id)) return null;
+
+      const newApprovals = [...(freshTarget.approvals || []), currentUser.id];
+      const reached2 = newApprovals.length >= 2;
       const nowMs = Date.now();
-      const prevSorted = [...(l.members || [])].sort((a, b) => b.points - a.points);
+
+      const participants = (freshTarget.participants && freshTarget.participants.length > 0)
+        ? freshTarget.participants
+        : [{
+            id: freshTarget.playerId,
+            name: freshTarget.playerName,
+            glassType: freshTarget.glassType || 'weiss',
+            points: freshTarget.points,
+            isCaptainBeer: Boolean(freshTarget.isCaptainBeer),
+            captainSlot: freshTarget.captainSlot || null
+          }];
+      const participantMap = new Map(participants.map(p => [p.id, p]));
+      const prevSorted = [...(freshLeague.members || [])].sort((a, b) => b.points - a.points);
       const prevLeader = prevSorted[0];
 
       const updatedFeed = reached2
-        ? (l.feed || []).filter(item => item.id !== beerId)
-        : (l.feed || []).map(item => item.id === beerId ? { ...item, approvals: newApprovals } : item);
-      const drinkL = Number(target.liters || 0.5);
+        ? (freshLeague.feed || []).filter(item => item.id !== beerId)
+        : (freshLeague.feed || []).map(item => item.id === beerId ? { ...item, approvals: newApprovals } : item);
+      const drinkL = Number(freshTarget.liters || 0.5);
 
       const missionBonusByPlayer = {};
       const missionNewsList = [];
+      let missionUnlockedSummary = null;
 
-      const updatedMembers = reached2 ? l.members.map(m => {
+      const updatedMembers = reached2 ? (freshLeague.members || []).map(m => {
         const part = participantMap.get(m.id);
         if (!part) return m;
-        const pPts = Number(part.points ?? target.points);
+        const pPts = Number(part.points ?? freshTarget.points);
 
-        // Verifica se questa conferma VAR sblocca il bonus della missione settimanale
         const { updatedMission, bonusAwarded, completedDef } = applyMissionVarDecision(m, beerId, 'approve', nowMs);
         missionBonusByPlayer[m.id] = bonusAwarded;
 
@@ -3453,7 +3557,7 @@ if (target.inVarCloud) {
             captainVaultPoints: Number(((m.captainVaultPoints || 0) + pPts).toFixed(1)),
             captainVaultLiters: Number(((m.captainVaultLiters || 0) + drinkL).toFixed(2)),
             activeMission: updatedMission,
-            rumenoUntil: target.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
+            rumenoUntil: freshTarget.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
           };
         }
         return {
@@ -3463,11 +3567,11 @@ if (target.inVarCloud) {
           beers: (m.beers || 0) + 1,
           liters: Number(((m.liters ?? ((m.beers || 0) * 0.5)) + drinkL).toFixed(2)),
           activeMission: updatedMission,
-          rumenoUntil: target.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
+          rumenoUntil: freshTarget.isRumeno ? (nowMs + 24 * 3600000) : m.rumenoUntil
         };
-      }) : l.members;
+      }) : (freshLeague.members || []);
 
-      let updatedGazzetta = filterActiveGazzettaNews([...missionNewsList, ...(l.gazzetta || [])], nowMs);
+      let updatedGazzetta = filterActiveGazzettaNews([...missionNewsList, ...(freshLeague.gazzetta || [])], nowMs);
       if (reached2 && updatedMembers.length > 1) {
         const newSorted = [...updatedMembers].sort((a, b) => b.points - a.points);
         const newLeader = newSorted[0];
@@ -3486,41 +3590,53 @@ if (target.inVarCloud) {
         }
       }
 
-      if (reached2 && target.photoUrl) {
-        savePhotoToCloudAlbum(l.id, target.id, target.photoUrl).then(polaroid => {
-          setAlbumPhotosMap(prev => ({ ...prev, [target.id]: polaroid }));
-        });
-      }
-
-      const drinkDate = new Date(target.createdAtMs || nowMs);
+      const drinkDate = new Date(freshTarget.createdAtMs || nowMs);
       const newMemories = reached2
         ? participants.map((part, idx) => ({
-            id: idx === 0 ? target.id : `${target.id}_${part.id}`,
-            photoId: target.id,
+            id: idx === 0 ? freshTarget.id : `${freshTarget.id}_${part.id}`,
+            photoId: freshTarget.id,
             playerId: part.id,
             playerName: part.name,
-            glassType: part.glassType || target.glassType || 'weiss',
-            beerName: target.beerName || 'Birra Fresca',
-            formatLabel: target.formatLabel || '',
-            abvLabel: target.abvLabel || '',
-            styleLabel: target.styleLabel || '',
-            hasPhoto: Boolean(target.photoUrl),
+            glassType: part.glassType || freshTarget.glassType || 'weiss',
+            beerName: freshTarget.beerName || 'Birra Fresca',
+            formatLabel: freshTarget.formatLabel || '',
+            abvLabel: freshTarget.abvLabel || '',
+            styleLabel: freshTarget.styleLabel || '',
+            hasPhoto: Boolean(freshTarget.photoUrl),
             photoUrl: null,
             isCaptainBeer: Boolean(part.isCaptainBeer),
-            points: Number((Number(part.points ?? target.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
+            points: Number((Number(part.points ?? freshTarget.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
             liters: drinkL,
-            timestampMs: target.createdAtMs || nowMs,
+            timestampMs: freshTarget.createdAtMs || nowMs,
             dateStr: drinkDate.toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }),
-            timeStr: target.timestamp || drinkDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+            timeStr: freshTarget.timestamp || drinkDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
           }))
         : [];
 
-      const updatedHistory = newMemories.length > 0 ? [...newMemories, ...(l.history || [])] : (l.history || []);
-      const draft = { ...l, feed: updatedFeed, members: updatedMembers, history: updatedHistory, gazzetta: updatedGazzetta };
+      const updatedHistory = newMemories.length > 0 ? [...newMemories, ...(freshLeague.history || [])] : (freshLeague.history || []);
+      const draft = { ...freshLeague, feed: updatedFeed, members: updatedMembers, history: updatedHistory, gazzetta: updatedGazzetta };
       const { updatedLeague: finalL } = settleExpiredCaptainsInLeague(draft, nowMs);
-      pushLeagueToCloud(finalL);
+
+      outcome = { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary };
       return finalL;
-    }));
+    });
+
+    if (!saved || !outcome) return;
+
+    const { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary } = outcome;
+    if (freshTarget.inVarCloud) {
+      if (reached2) {
+        deleteVarBeerFromCloud(activeLeagueId, beerId);
+      } else {
+        saveVarBeerToCloud(activeLeagueId, { ...freshTarget, approvals: newApprovals });
+      }
+    }
+
+    if (reached2 && freshTarget.photoUrl) {
+      savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, freshTarget.photoUrl).then(polaroid => {
+        setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
+      });
+    }
 
     if (reached2) {
       showToast(
