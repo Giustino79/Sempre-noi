@@ -246,7 +246,60 @@ function PodiumSnowCap() {
     </svg>
   );
 }
+function NavSnowBorder() {
+  return (
+    <svg
+      viewBox="0 0 400 18"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute -top-2.5 left-0 right-0 w-full h-3.5 z-10 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+    >
+      <path
+        d="M0 9 C18 2, 34 3, 52 7 C70 2, 92 1, 114 6 C134 2, 158 2, 178 7 C198 1, 224 1, 246 6 C268 2, 290 2, 312 7 C334 2, 358 1, 378 6 C388 3, 395 5, 400 8 L400 12 C388 15, 376 10, 362 13 C346 17, 332 10, 316 14 C300 17, 286 11, 270 14 C252 17, 238 10, 222 13 C206 17, 190 10, 174 14 C156 17, 142 10, 126 13 C108 17, 94 10, 78 14 C60 17, 46 10, 30 13 C16 16, 8 12, 0 11 Z"
+        fill="#f8fafc"
+      />
+      <path
+        d="M2 11 C12 14, 22 11, 32 13 C48 16, 62 10, 78 13 C96 16, 110 10, 128 13 C144 16, 158 10, 176 13 C192 16, 208 10, 224 13 C240 16, 254 10, 272 13 C288 16, 302 10, 318 13 C334 16, 348 10, 364 13 C378 15, 388 11, 398 11"
+        fill="none"
+        stroke="#bae6fd"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        opacity="0.85"
+      />
+    </svg>
+  );
+}
 
+function StappaWreathIcon({ active = false }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className={`w-6 h-6 -my-0.5 transition-transform ${
+        active ? 'scale-110 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]' : 'opacity-90'
+      }`}
+    >
+      {/* Corona di foglie di pungitopo */}
+      <circle cx="16" cy="15.5" r="10.5" fill="none" stroke="#15803d" strokeWidth="4.2" strokeDasharray="5 1.6" />
+      <circle cx="16" cy="15.5" r="10.5" fill="none" stroke="#22c55e" strokeWidth="2.2" strokeDasharray="3.2 3.4" strokeDashoffset="1.5" />
+      {/* Bacche rosse del pungitopo */}
+      <circle cx="16" cy="4.8" r="1.7" fill="#ef4444" />
+      <circle cx="7.2" cy="10.2" r="1.5" fill="#ef4444" />
+      <circle cx="24.8" cy="10.2" r="1.5" fill="#ef4444" />
+      <circle cx="7.6" cy="20.8" r="1.5" fill="#ef4444" />
+      <circle cx="24.4" cy="20.8" r="1.5" fill="#ef4444" />
+      {/* Fiocco rosso natalizio in basso */}
+      <path d="M16 25.5 L11.5 23 L12.2 27.6 Z M16 25.5 L20.5 23 L19.8 27.6 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="0.6" strokeLinejoin="round" />
+      <path d="M15.2 26.2 L13.2 30.2 M16.8 26.2 L18.8 30.2" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="16" cy="25.5" r="1.5" fill="#f87171" />
+      {/* Simbolo "+" al centro */}
+      <path
+        d="M16 11.2 V19.8 M11.7 15.5 H20.3"
+        stroke={active ? '#fbbf24' : '#f8fafc'}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 // --- LOGO UFFICIALE NON DEFORMATO ---
 function SempreNoiLogo({ size = "md" }) {
   const [imgError, setImgError] = useState(false);
@@ -7181,6 +7234,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
 
         {/* BARRA NAVIGAZIONE INFERIORE (5 SCHEDE: ORA CON IL CHIOSCO) */}
         <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 z-40">
+        {isChristmasSeason() && <NavSnowBorder />}
           <div className="grid grid-cols-5 gap-1">
             <button
               onClick={() => setActiveTab('classifica')}
@@ -7193,7 +7247,11 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
               onClick={() => setActiveTab('stappa')}
               className={`flex flex-col items-center py-1 rounded-xl transition ${activeTab === 'stappa' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400'}`}
             >
-              <PlusCircle className="w-5 h-5" />
+              {isChristmasSeason() ? (
+                <StappaWreathIcon active={activeTab === 'stappa'} />
+              ) : (
+                <PlusCircle className="w-5 h-5" />
+              )}
               <span className="text-[9px] font-bold mt-1">Stappa!</span>
             </button>
             <button
