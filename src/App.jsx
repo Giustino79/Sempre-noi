@@ -411,84 +411,7 @@ function ChioscoMarketIcon({ active = false }) {
     </svg>
   );
 }
-function ChristmasSnowfall() {
-  const flakes = [
-    { left: '4%', size: 13, dur: '14s', delay: '-2s', op: 0.52, drift: '16px', ccw: false, variant: 'a' },
-    { left: '10%', size: 18, dur: '19s', delay: '-9s', op: 0.4, drift: '-20px', ccw: true, variant: 'b' },
-    { left: '16%', size: 11, dur: '12s', delay: '-5s', op: 0.58, drift: '12px', ccw: false, variant: 'b' },
-    { left: '22%', size: 16, dur: '16s', delay: '-12s', op: 0.45, drift: '-15px', ccw: true, variant: 'a' },
-    { left: '29%', size: 14, dur: '13s', delay: '-3s', op: 0.55, drift: '18px', ccw: false, variant: 'a' },
-    { left: '36%', size: 20, dur: '21s', delay: '-15s', op: 0.36, drift: '-22px', ccw: true, variant: 'b' },
-    { left: '43%', size: 12, dur: '14.5s', delay: '-7s', op: 0.5, drift: '14px', ccw: false, variant: 'b' },
-    { left: '50%', size: 17, dur: '17s', delay: '-1s', op: 0.44, drift: '-16px', ccw: true, variant: 'a' },
-    { left: '57%', size: 11, dur: '11.5s', delay: '-8s', op: 0.58, drift: '13px', ccw: false, variant: 'a' },
-    { left: '64%', size: 19, dur: '20s', delay: '-14s', op: 0.38, drift: '-18px', ccw: true, variant: 'b' },
-    { left: '71%', size: 14, dur: '13.5s', delay: '-4s', op: 0.52, drift: '16px', ccw: false, variant: 'b' },
-    { left: '78%', size: 16, dur: '16.5s', delay: '-11s', op: 0.46, drift: '-14px', ccw: true, variant: 'a' },
-    { left: '84%', size: 12, dur: '12.5s', delay: '-6s', op: 0.54, drift: '17px', ccw: false, variant: 'a' },
-    { left: '90%', size: 18, dur: '18.5s', delay: '-10s', op: 0.4, drift: '-16px', ccw: true, variant: 'b' },
-    { left: '95%', size: 13, dur: '13s', delay: '-3.5s', op: 0.5, drift: '-12px', ccw: false, variant: 'a' },
-    { left: '19%', size: 15, dur: '17.5s', delay: '-16s', op: 0.42, drift: '15px', ccw: true, variant: 'b' },
-    { left: '53%', size: 14, dur: '15.5s', delay: '-19s', op: 0.44, drift: '-13px', ccw: false, variant: 'a' },
-    { left: '74%', size: 11, dur: '12s', delay: '-2.5s', op: 0.55, drift: '14px', ccw: true, variant: 'b' }
-  ];
 
-  const arms = [0, 60, 120, 180, 240, 300];
-
-  return (
-    <div className="pointer-events-none fixed inset-0 z-[25] overflow-hidden select-none">
-      <style>{`
-        @keyframes snSnowFallCW {
-          0% { transform: translate3d(0, -10vh, 0) rotate(0deg); }
-          50% { transform: translate3d(var(--sn-drift, 14px), 50vh, 0) rotate(180deg); }
-          100% { transform: translate3d(0, 110vh, 0) rotate(360deg); }
-        }
-        @keyframes snSnowFallCCW {
-          0% { transform: translate3d(0, -10vh, 0) rotate(0deg); }
-          50% { transform: translate3d(var(--sn-drift, -14px), 50vh, 0) rotate(-180deg); }
-          100% { transform: translate3d(0, 110vh, 0) rotate(-360deg); }
-        }
-        .sn-snowflake-svg {
-          position: absolute;
-          top: -24px;
-          animation-timing-function: linear;
-          animation-iteration-count: infinite;
-          will-change: transform;
-          filter: drop-shadow(0 0 3px rgba(186, 230, 253, 0.65));
-        }
-      `}</style>
-      {flakes.map((f, idx) => (
-        <svg
-          key={idx}
-          viewBox="0 0 24 24"
-          className="sn-snowflake-svg"
-          style={{
-            left: f.left,
-            width: `${f.size}px`, height: `${f.size}px`,
-            opacity: f.op,
-            animationName: f.ccw ? 'snSnowFallCCW' : 'snSnowFallCW',
-            animationDuration: f.dur,
-            animationDelay: f.delay,
-            '--sn-drift': f.drift
-          }}
-        >
-          {f.variant === 'a' ? (
-            <g stroke="#ffffff" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none">
-              {arms.map(deg => (
-                <g key={deg} transform={`rotate(${deg} 12 12)`}> <path d="M12 12 V2.2" /> <path d="M9.4 5.2 L12 7.5 L14.6 5.2" /> <path d="M10.2 8.4 L12 10 L13.8 8.4" /> </g> ))} <circle cx="12" cy="12" r="1.4" fill="#e0f2fe" stroke="none" /> </g> ) : ( <g stroke="#e0f2fe" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" fill="none"> {arms.map(deg => ( <g key={deg} transform={`rotate(${deg} 12 12)`}>
-                  <path d="M12 12 V2.8" />
-                  <path d="M9.8 6.2 L12 8.6 L14.2 6.2" />
-                  <circle cx="12" cy="2.6" r="0.9" fill="#ffffff" stroke="none" />
-                </g>
-              ))}
-              <circle cx="12" cy="12" r="2.2" stroke="#ffffff" strokeWidth="1.1" />
-            </g>
-          )}
-        </svg>
-      ))}
-    </div>
-  );
-}
 // --- LOGO UFFICIALE NON DEFORMATO ---
 function SempreNoiLogo({ size = "md" }) {
   const [imgError, setImgError] = useState(false);
@@ -4777,8 +4700,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
   // =========================================================================
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center pb-24 font-sans select-none">
-      {isChristmasSeason() && <ChristmasSnowfall />}
-      {/* TOAST STANDARD */}
+          {/* TOAST STANDARD */}
       {toastMessage && (
         <div className={`fixed top-4 z-[100] max-w-sm w-11/12 px-4 py-3 rounded-2xl shadow-2xl border flex items-center gap-3 ${
           toastMessage.type === 'danger' ? 'bg-red-950/95 border-red-500 text-red-100' :
