@@ -1500,13 +1500,24 @@ export function GodPinModal({ isOpen, onClose, onUnlock }) {
 // ============================================================================
 const TARGET_BOCCALE_TAPS = 50;
 
-function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
+function SvuotaBoccaleArena({ opponentName, isFreePlay = false, onSaveFreeRecord, onComplete, onCancel }) {
   const [phase, setPhase] = useState('countdown'); // 'countdown' | 'playing' | 'finished'
   const [countdownVal, setCountdownVal] = useState(3);
   const [taps, setTaps] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const startTimeRef = useRef(null);
   const finishedRef = useRef(false);
+  const tapsRef = useRef(0);
+
+  const resetBoccale = () => {
+    startTimeRef.current = null;
+    finishedRef.current = false;
+    tapsRef.current = 0;
+    setTaps(0);
+    setElapsedMs(0);
+    setCountdownVal(3);
+    setPhase('countdown');
+  };
 
   useEffect(() => {
     if (phase !== 'countdown') return;
@@ -1532,9 +1543,10 @@ function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
     return () => cancelAnimationFrame(rafId);
   }, [phase]);
 
-  const handleScreenTap = () => {
+  const handleScreenTap = (e) => {
     if (phase !== 'playing' || finishedRef.current) return;
-    const nextTaps = taps + 1;
+    const nextTaps = tapsRef.current + 1;
+    tapsRef.current = nextTaps;
     setTaps(nextTaps);
 
     if (nextTaps >= TARGET_BOCCALE_TAPS) {
@@ -1542,6 +1554,7 @@ function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
       const finalMs = Math.max(10, Math.round(performance.now() - (startTimeRef.current || performance.now())));
       setElapsedMs(finalMs);
       setPhase('finished');
+      if (isFreePlay) onSaveFreeRecord?.(finalMs);
     }
   };
 
@@ -1560,11 +1573,11 @@ function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
       <div className="w-full max-w-sm flex items-center justify-between" onPointerDown={(e) => e.stopPropagation()}>
         <div>
           <span className="text-[10px] font-black uppercase text-amber-400 block">
-            ⚡ Rapidità • Sfida contro {opponentName}
+            {isFreePlay ? '🎮 Gioco Libero • Record Personale' : `⚡ Rapidità • Sfida contro ${opponentName}`}
           </span>
           <h3 className="text-base font-black text-white">Svuota il Boccale ({TARGET_BOCCALE_TAPS} Tap)</h3>
         </div>
-        {phase !== 'playing' && (
+        {(isFreePlay || phase === 'countdown') && (
           <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">
             Esci
           </button>
@@ -1612,14 +1625,14 @@ function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
 
         {phase === 'playing' && (
           <p className="mt-4 text-xs font-black uppercase tracking-wider text-amber-300 animate-pulse text-center">
-            👆 TOCCA OVUNQUE SULLO SCHERMO PIÙ VELOCE CHE PUOI!
+            👆 TOCCA OVUNQUE PIÙ VELOCE CHE PUOI!
           </p>
         )}
       </div>
 
       <div className="w-full max-w-sm" onPointerDown={(e) => e.stopPropagation()}>
         {phase === 'finished' ? (
-          <div className="bg-slate-900 border-2 border-emerald-400 rounded-2xl p-4 text-center space-y-3 shadow-2xl">
+          <div className="bg-slate-900 border-2 border-emerald-400 rounded-2xl p-4 text-center space-y-2.5 shadow-2xl">
             <span className="text-[10px] font-black uppercase text-emerald-400 block">
               🏁 Boccale Svuotato in {formattedSeconds}s!
             </span>
@@ -1631,12 +1644,21 @@ function SvuotaBoccaleArena({ opponentName, onComplete, onCancel }) {
               onClick={() => onComplete(elapsedMs)}
               className="w-full py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black uppercase shadow-lg"
             >
-              Invia Tempo ({formattedSeconds}s)
+              {isFreePlay ? `Chiudi & Salva (${formattedSeconds}s)` : `Invia Tempo (${formattedSeconds}s)`}
             </button>
+            {isFreePlay && (
+              <button
+                type="button"
+                onClick={resetBoccale}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-black uppercase"
+              >
+                🔄 Rigioca Subito
+              </button>
+            )}
           </div>
         ) : (
           <div className="text-center text-[11px] text-slate-400 font-semibold">
-            Vince chi svuota il boccale in meno tempo • Posta: 1 birra offerta
+            {isFreePlay ? 'Allenati per battere il tuo record personale' : 'Vince chi svuota il boccale in meno tempo • Posta: 1 birra offerta'}
           </div>
         )}
       </div>
@@ -2033,13 +2055,15 @@ function SlotDiDimaArena({
             >
               <HelpCircle className="w-3.5 h-3.5" /> Premi
             </button>
-            <button
-              type="button"
-              onClick={() => { clearAllTimers(); onCancel(); }}
-              className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black flex items-center justify-center"
-            >
-              ✕
-            </button>
+            {(isFreePlay || (spinsDone === 0 && !spinning)) && (
+              <button
+                type="button"
+                onClick={() => { clearAllTimers(); onCancel(); }}
+                className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black flex items-center justify-center"
+              >
+                ✕
+              </button>
+            )}
           </div>
         </div>
 
@@ -2692,13 +2716,15 @@ function CorsaDelLuppoloArena({ opponentName, isFreePlay = false, onSaveFreeReco
           >
             {finalScore} pt
           </span>
-          <button
-            type="button"
-            onClick={() => { runningRef.current = false; onCancel(); }}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
-          >
-            Esci
-          </button>
+          {(isFreePlay || phase === 'ready') && (
+            <button
+              type="button"
+              onClick={() => { runningRef.current = false; onCancel(); }}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+            >
+              Esci
+            </button>
+          )}
         </div>
       </div>
 
@@ -3012,6 +3038,8 @@ function SpillaturaPerfettaArena({ opponentName, isFreePlay = false, onSaveFreeR
         pouringRef.current = false;
         overflowTimeRef.current = 0;
         setIsOverflowed(true);
+        phaseRef.current = 'settling';
+        setPhase('settling');
         navigator.vibrate?.([80, 40, 120]);
       }
 
@@ -3408,14 +3436,16 @@ function SpillaturaPerfettaArena({ opponentName, isFreePlay = false, onSaveFreeR
           >
             0.0%
           </span>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={onCancel}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
-          >
-            Esci
-          </button>
+          {(isFreePlay || phase === 'ready') && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onCancel}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+            >
+              Esci
+            </button>
+          )}
         </div>
       </div>
 
@@ -3502,7 +3532,7 @@ function SpillaturaPerfettaArena({ opponentName, isFreePlay = false, onSaveFreeR
           : phase === 'ready'
           ? '👇 TIENI PREMUTO PER SPILLARE'
           : phase === 'settling'
-          ? '⏳ SPINA CHIUSA...'
+          ? (isOverflowed ? '💦 TRACIMATA!' : '⏳ SPINA CHIUSA...')
           : '🏁 SPILLATURA COMPLETATA'}
       </button>
     </div>
@@ -3537,14 +3567,18 @@ export default function Chiosco({
     if ((!selectedOpponentId || !opponents.some(o => o.id === selectedOpponentId)) && opponents.length > 0) {
       setSelectedOpponentId(opponents[0].id);
     }
-  }, [opponents, selectedOpponentId]);
+  }, [members, currentUser?.id, selectedOpponentId]);
 
   const myChallenges = (sisalChallenges || []).filter(
     ch => ch.challengerId === currentUser?.id || ch.opponentId === currentUser?.id
   );
 
+  const launchLockRef = useRef(false);
+
   const handleStartNewChallenge = () => {
-    if (!onCreateSisalChallenge || !selectedOpponentId) return;
+    if (launchLockRef.current || activeArena || !onCreateSisalChallenge || !selectedOpponentId) return;
+    launchLockRef.current = true;
+    setTimeout(() => { launchLockRef.current = false; }, 1000);
     const opp = opponents.find(m => m.id === selectedOpponentId);
     const createdId = onCreateSisalChallenge({
       opponentId: selectedOpponentId,
@@ -3797,7 +3831,7 @@ export default function Chiosco({
                 const isChallenger = ch.challengerId === currentUser?.id;
                 const otherName = isChallenger ? ch.opponentName : ch.challengerName;
                 const gameTitle = ch.gameType === 'boccale' ? 'Svuota il Boccale' : ch.gameType === 'corsa_luppolo' ? 'Corsa del Luppolo' : ch.gameType === 'spillatura' ? 'Spillatura Perfetta' : 'Slot di Dima';
-                const iNeedToPlayAsOpponent = !isChallenger && ch.status === 'pending_opponent' && ch.opponentScore == null;
+          
 
                 return (
                   <div key={ch.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-2.5 shadow">
@@ -3840,7 +3874,11 @@ export default function Chiosco({
                               <div className="grid grid-cols-2 gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => onDeclineSisalChallenge?.(ch.id)}
+                                  onClick={() => {
+                                 if (window.confirm(`Vuoi davvero rifiutare la sfida di ${ch.challengerName}? Perderai per rinuncia e dovrai offrirgli una birra!`)) {
+                                   onDeclineSisalChallenge?.(ch.id);
+                                 }
+                               }}
                                   className="py-2 rounded-xl bg-red-950/70 hover:bg-red-900 border border-red-500/50 text-red-200 text-[10px] font-black uppercase flex items-center justify-center gap-1"
                                 >
                                   <XCircle className="w-3.5 h-3.5" /> Rifiuta (Offri Birra)
@@ -3861,60 +3899,72 @@ export default function Chiosco({
                             </div>
                           )}
 
-                          {/* Tabellone Punteggi / Tempi e Simboli */}
-                          <div className="grid grid-cols-2 gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-[11px]">
-                            <div className="space-y-1">
-                              <span className="text-[9px] font-black uppercase text-slate-400 block truncate">
-                                {ch.challengerName}
-                              </span>
-                              {ch.challengerScore === null || ch.challengerScore === undefined || Number.isNaN(Number(ch.challengerScore)) ? (
-                                <span className="text-amber-300 font-bold text-[10px]">
-                                  {iAmChallenger ? '⏳ Completa il tuo turno' : '⏳ Deve ancora giocare'}
-                                </span>
-                              ) : ch.gameType === 'boccale' ? (
-                                <span className="font-mono font-black text-white text-xs">
-                                  {(Number(ch.challengerScore) / 1000).toFixed(2).replace('.', ',')}s
-                                </span>
-                              ) : (
-                                <div className="space-y-0.5">
-                                  <span className="font-mono font-black text-amber-300 text-xs block">
-                                    {ch.challengerScore} pt
-                                  </span>
-                                  {ch.challengerSlotResult?.reels && (
-                                    <span className="text-xs font-black tracking-wider block">
-                                      {ch.challengerSlotResult.reels.map(r => r.label).join(' • ')}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                          {/* Tabellone Punteggi / Tempi e Simboli (Segreto finché non giocano entrambi) */}
+                          {(() => {
+                            const isRevealed = ch.status === 'completed' || ch.status === 'declined';
+                            const formatScore = (val) =>
+                              ch.gameType === 'boccale'
+                                ? `${(Number(val) / 1000).toFixed(2).replace('.', ',')}s`
+                                : ch.gameType === 'spillatura'
+                                ? `${Number(val).toFixed(1)} pt`
+                                : `${val} pt`;
 
-                            <div className="space-y-1 border-l border-slate-800 pl-2">
-                              <span className="text-[9px] font-black uppercase text-slate-400 block truncate">
-                                {ch.opponentName}
-                              </span>
-                              {opponentMissingScore ? (
-                                <span className="text-amber-300 font-bold text-[10px]">
-                                  {iAmOpponent ? '🎯 Tocca a te!' : '⏳ In attesa...'}
-                                </span>
-                              ) : ch.gameType === 'boccale' ? (
-                                <span className="font-mono font-black text-white text-xs">
-                                  {(Number(ch.opponentScore) / 1000).toFixed(2).replace('.', ',')}s
-                                </span>
-                              ) : (
-                                <div className="space-y-0.5">
-                                  <span className="font-mono font-black text-amber-300 text-xs block">
-                                    {ch.opponentScore} pt
+                            return (
+                              <div className="grid grid-cols-2 gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-[11px]">
+                                <div className="space-y-1">
+                                  <span className="text-[9px] font-black uppercase text-slate-400 block truncate">
+                                    {ch.challengerName}
                                   </span>
-                                  {ch.opponentSlotResult?.reels && (
-                                    <span className="text-xs font-black tracking-wider block">
-                                      {ch.opponentSlotResult.reels.map(r => r.label).join(' • ')}
+                                  {ch.challengerScore == null || Number.isNaN(Number(ch.challengerScore)) ? (
+                                    <span className="text-amber-300 font-bold text-[10px]">
+                                      {iAmChallenger ? '⏳ Completa il tuo turno' : '⏳ Deve ancora giocare'}
                                     </span>
+                                  ) : !isRevealed && !iAmChallenger ? (
+                                    <span className="text-emerald-300 font-black text-[10px]">
+                                      🔒 Giocato (Segreto)
+                                    </span>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <span className={`font-mono font-black text-xs block ${ch.gameType === 'boccale' ? 'text-white' : 'text-amber-300'}`}>
+                                        {formatScore(ch.challengerScore)}
+                                      </span>
+                                      {ch.challengerSlotResult?.reels && (
+                                        <span className="text-xs font-black tracking-wider block">
+                                          {ch.challengerSlotResult.reels.map(r => r.label).join(' • ')}
+                                        </span>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          </div>
+
+                                <div className="space-y-1 border-l border-slate-800 pl-2">
+                                  <span className="text-[9px] font-black uppercase text-slate-400 block truncate">
+                                    {ch.opponentName}
+                                  </span>
+                                  {opponentMissingScore ? (
+                                    <span className="text-amber-300 font-bold text-[10px]">
+                                      {iAmOpponent ? '🎯 Tocca a te!' : '⏳ In attesa...'}
+                                    </span>
+                                  ) : !isRevealed && !iAmOpponent ? (
+                                    <span className="text-emerald-300 font-black text-[10px]">
+                                      🔒 Giocato (Segreto)
+                                    </span>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <span className={`font-mono font-black text-xs block ${ch.gameType === 'boccale' ? 'text-white' : 'text-amber-300'}`}>
+                                        {formatScore(ch.opponentScore)}
+                                      </span>
+                                      {ch.opponentSlotResult?.reels && (
+                                        <span className="text-xs font-black tracking-wider block">
+                                          {ch.opponentSlotResult.reels.map(r => r.label).join(' • ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           {ch.status !== 'completed' && ch.status !== 'declined' && !showAcceptButtons && (
                             iAmChallenger && (ch.challengerScore === null || ch.challengerScore === undefined) ? (
@@ -3972,6 +4022,15 @@ export default function Chiosco({
           {activeArena?.gameType === 'boccale' && (
             <SvuotaBoccaleArena
               opponentName={activeArena.opponentName}
+              isFreePlay={Boolean(activeArena.isFreePlay)}
+              onSaveFreeRecord={(newBestMs) => {
+                setFreePlayBests(prev => {
+                  if (prev.boccale !== undefined && Number(prev.boccale) <= newBestMs) return prev;
+                  const next = { ...prev, boccale: newBestMs };
+                  try { localStorage.setItem('sempre_noi_freeplay_bests', JSON.stringify(next)); } catch {}
+                  return next;
+                });
+              }}
               onComplete={(ms) => handleArenaFinish(ms)}
               onCancel={() => setActiveArena(null)}
             />
