@@ -411,6 +411,67 @@ function ChioscoMarketIcon({ active = false }) {
     </svg>
   );
 }
+function ChristmasSnowfall() {
+  const flakes = [
+    { left: '4%', size: 3, dur: '13s', delay: '-2s', op: 0.45, drift: '14px' },
+    { left: '9%', size: 5, dur: '17s', delay: '-9s', op: 0.35, drift: '-18px' },
+    { left: '15%', size: 2.5, dur: '11s', delay: '-5s', op: 0.5, drift: '10px' },
+    { left: '21%', size: 4, dur: '15s', delay: '-12s', op: 0.4, drift: '-14px' },
+    { left: '27%', size: 3.5, dur: '12s', delay: '-3s', op: 0.55, drift: '16px' },
+    { left: '33%', size: 5.5, dur: '19s', delay: '-15s', op: 0.3, drift: '-20px' },
+    { left: '39%', size: 3, dur: '14s', delay: '-7s', op: 0.45, drift: '12px' },
+    { left: '45%', size: 4.5, dur: '16s', delay: '-1s', op: 0.4, drift: '-15px' },
+    { left: '51%', size: 2.5, dur: '10s', delay: '-8s', op: 0.55, drift: '11px' },
+    { left: '57%', size: 5, dur: '18s', delay: '-14s', op: 0.32, drift: '-17px' },
+    { left: '63%', size: 3.5, dur: '13s', delay: '-4s', op: 0.5, drift: '15px' },
+    { left: '69%', size: 4, dur: '15s', delay: '-11s', op: 0.42, drift: '-12px' },
+    { left: '75%', size: 3, dur: '12s', delay: '-6s', op: 0.48, drift: '18px' },
+    { left: '81%', size: 5, dur: '17s', delay: '-10s', op: 0.34, drift: '-16px' },
+    { left: '87%', size: 3, dur: '11s', delay: '-3s', op: 0.52, drift: '12px' },
+    { left: '93%', size: 4.5, dur: '16s', delay: '-13s', op: 0.38, drift: '-14px' },
+    { left: '12%', size: 3.5, dur: '14s', delay: '-16s', op: 0.4, drift: '13px' },
+    { left: '48%', size: 4, dur: '15s', delay: '-19s', op: 0.36, drift: '-11px' },
+    { left: '72%', size: 2.5, dur: '10.5s', delay: '-2.5s', op: 0.5, drift: '14px' },
+    { left: '96%', size: 3.5, dur: '13.5s', delay: '-8.5s', op: 0.42, drift: '-13px' }
+  ];
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-[25] overflow-hidden select-none">
+      <style>{`
+        @keyframes snSnowFall {
+          0% { transform: translate3d(0, -10vh, 0); }
+          50% { transform: translate3d(var(--sn-drift, 14px), 50vh, 0); }
+          100% { transform: translate3d(0, 110vh, 0); }
+        }
+        .sn-snowflake {
+          position: absolute;
+          top: -10px;
+          border-radius: 9999px;
+          background: radial-gradient(circle, #ffffff 0%, #e0f2fe 65%, rgba(255,255,255,0) 100%);
+          animation-name: snSnowFall;
+          animation-timing-function: linear;
+          animation-iteration-count: infinite;
+          will-change: transform;
+        }
+      `}</style>
+      {flakes.map((f, idx) => (
+        <span
+          key={idx}
+          className="sn-snowflake"
+          style={{
+            left: f.left,
+            width: `${f.size}px`,
+            height: `${f.size}px`,
+            opacity: f.op,
+            animationDuration: f.dur,
+            animationDelay: f.delay,
+            '--sn-drift': f.drift
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 // --- LOGO UFFICIALE NON DEFORMATO ---
 function SempreNoiLogo({ size = "md" }) {
   const [imgError, setImgError] = useState(false);
@@ -4699,6 +4760,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
   // =========================================================================
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center pb-24 font-sans select-none">
+      {isChristmasSeason() && <ChristmasSnowfall />}
       {/* TOAST STANDARD */}
       {toastMessage && (
         <div className={`fixed top-4 z-[100] max-w-sm w-11/12 px-4 py-3 rounded-2xl shadow-2xl border flex items-center gap-3 ${
