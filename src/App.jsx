@@ -299,6 +299,117 @@ function StappaWreathIcon({ active = false }) {
       />
     </svg>
   );
+}function ClassificaTreeIcon({ active = false }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className={`w-6 h-6 -my-0.5 transition-transform ${
+        active ? 'scale-110 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]' : 'opacity-90'
+      }`}
+    >
+      {/* Tronco */}
+      <rect x="13.5" y="25" width="5" height="5" rx="1" fill="#92400e" stroke="#451a03" strokeWidth="0.8" />
+      {/* Chioma a 3 livelli */}
+      <polygon points="16,14 6.5,25.5 25.5,25.5" fill="#15803d" stroke="#14532d" strokeWidth="1" strokeLinejoin="round" />
+      <polygon points="16,10 8.5,19.5 23.5,19.5" fill="#16a34a" stroke="#14532d" strokeWidth="1" strokeLinejoin="round" />
+      <polygon points="16,6.5 11,14 21,14" fill="#22c55e" stroke="#15803d" strokeWidth="0.9" strokeLinejoin="round" />
+      {/* Palline colorate */}
+      <circle cx="13.5" cy="17.5" r="1.4" fill="#ef4444" />
+      <circle cx="18.8" cy="18.2" r="1.3" fill="#fde047" />
+      <circle cx="11.8" cy="23" r="1.4" fill="#38bdf8" />
+      <circle cx="19.8" cy="22.8" r="1.4" fill="#ef4444" />
+      <circle cx="16" cy="22" r="1.2" fill="#fde047" />
+      {/* Stellina d'oro in cima */}
+      <polygon
+        points="16,1.5 17.3,4.4 20.5,4.7 18,6.7 18.8,9.8 16,8.1 13.2,9.8 14,6.7 11.5,4.7 14.7,4.4"
+        fill={active ? '#fde047' : '#fbbf24'}
+        stroke="#b45309"
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function VarBaubleIcon({ active = false }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className={`w-6 h-6 -my-0.5 transition-transform ${
+        active ? 'scale-110 drop-shadow-[0_0_6px_rgba(239,68,68,0.85)]' : 'opacity-90'
+      }`}
+    >
+      {/* Gancetto e cappuccio dorato */}
+      <circle cx="16" cy="4.2" r="2" fill="none" stroke="#fde047" strokeWidth="1.5" />
+      <rect x="13" y="5.8" width="6" height="3.2" rx="1" fill="#fbbf24" stroke="#92400e" strokeWidth="0.8" />
+      {/* Palla di Natale rossa */}
+      <circle cx="16" cy="19" r="10.4" fill="#dc2626" stroke={active ? '#fde047' : '#7f1d1d'} strokeWidth="1.3" />
+      {/* Riflesso lucido */}
+      <path d="M9.8 14.5 C10.8 11.8, 13 10.5, 15.2 10.4" stroke="#fca5a5" strokeWidth="1.8" strokeLinecap="round" fill="none" opacity="0.7" />
+      {/* Punto esclamativo bianco centrale */}
+      <path d="M16 13.2 V20.4" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
+      <circle cx="16" cy="24.2" r="1.55" fill="#ffffff" />
+    </svg>
+  );
+}
+
+function AlboBellIcon({ active = false }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className={`w-6 h-6 -my-0.5 transition-transform ${
+        active ? 'scale-110 drop-shadow-[0_0_6px_rgba(251,191,36,0.85)]' : 'opacity-90'
+      }`}
+    >
+      {/* Batacchio in basso */}
+      <circle cx="16" cy="26.2" r="2.6" fill="#d97706" stroke="#78350f" strokeWidth="0.9" />
+      {/* Campana dorata */}
+      <path
+        d="M16 7.5 C11.5 7.5, 9.5 11.8, 9 18 L6.8 24 H25.2 L23 18 C22.5 11.8, 20.5 7.5, 16 7.5 Z"
+        fill={active ? '#fde047' : '#fbbf24'}
+        stroke="#92400e"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Riflesso lucido sulla campana */}
+      <path d="M12.2 12.2 C11.3 15, 11 18, 10.4 20.8" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" fill="none" opacity="0.75" />
+      {/* Fascia sul bordo */}
+      <line x1="8" y1="22" x2="24" y2="22" stroke="#b45309" strokeWidth="1.1" />
+      {/* Fiocchetto rosso in cima */}
+      <path d="M16 7.5 L11 4.5 L11.8 9.2 Z M16 7.5 L21 4.5 L20.2 9.2 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="0.7" strokeLinejoin="round" />
+      <circle cx="16" cy="7.5" r="1.7" fill="#ef4444" stroke="#7f1d1d" strokeWidth="0.6" />
+    </svg>
+  );
+}
+
+function ChioscoMarketIcon({ active = false }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className={`w-6 h-6 -my-0.5 transition-transform ${
+        active ? 'scale-110 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]' : 'opacity-90'
+      }`}
+    >
+      {/* Struttura in legno del banchetto */}
+      <rect x="6" y="14" width="20" height="14.5" rx="1.5" fill="#78350f" stroke="#451a03" strokeWidth="1" />
+      {/* Vetrina illuminata calda */}
+      <rect x="8.5" y="15.5" width="15" height="6.5" rx="1" fill={active ? '#fef08a' : '#fbbf24'} />
+      {/* Bancone frontale */}
+      <rect x="5" y="21.5" width="22" height="3" rx="1" fill="#b45309" stroke="#451a03" strokeWidth="0.8" />
+      {/* Tettuccio a righe rosso e bianco */}
+      <path d="M4.5 14 L7 8.5 H25 L27.5 14 Z" fill="#f8fafc" stroke="#7f1d1d" strokeWidth="0.9" strokeLinejoin="round" />
+      <polygon points="7,8.5 11.2,8.5 9.8,14 4.8,14" fill="#dc2626" />
+      <polygon points="14.2,8.5 17.8,8.5 18,14 14,14" fill="#dc2626" />
+      <polygon points="20.8,8.5 25,8.5 27.2,14 22.2,14" fill="#dc2626" />
+      {/* Filo di neve sul tetto */}
+      <path
+        d="M6.2 8.5 C9.5 6.2, 13 6.5, 16 7.4 C19 6.2, 22.5 6.3, 25.8 8.5 C23.5 9.6, 20.5 8.4, 18 9.2 C15.2 9.8, 12.8 8.4, 10 9.2 C8.2 9.5, 7 9.1, 6.2 8.5 Z"
+        fill="#ffffff"
+        stroke="#bae6fd"
+        strokeWidth="0.6"
+      />
+    </svg>
+  );
 }
 // --- LOGO UFFICIALE NON DEFORMATO ---
 function SempreNoiLogo({ size = "md" }) {
@@ -7235,12 +7346,16 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
         {/* BARRA NAVIGAZIONE INFERIORE (5 SCHEDE: ORA CON IL CHIOSCO) */}
         <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 z-40">
         {isChristmasSeason() && <NavSnowBorder />}
-          <div className="grid grid-cols-5 gap-1">
+         <div className="grid grid-cols-5 gap-1">
             <button
               onClick={() => setActiveTab('classifica')}
               className={`flex flex-col items-center py-1 rounded-xl transition ${activeTab === 'classifica' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400'}`}
             >
-              <Trophy className="w-5 h-5" />
+              {isChristmasSeason() ? (
+                <ClassificaTreeIcon active={activeTab === 'classifica'} />
+              ) : (
+                <Trophy className="w-5 h-5" />
+              )}
               <span className="text-[9px] font-bold mt-1">Classifica</span>
             </button>
             <button
@@ -7258,7 +7373,11 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
               onClick={() => setActiveTab('var')}
               className={`flex flex-col items-center py-1 rounded-xl relative transition ${activeTab === 'var' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400'}`}
             >
-              <ShieldAlert className="w-5 h-5" />
+              {isChristmasSeason() ? (
+                <VarBaubleIcon active={activeTab === 'var'} />
+              ) : (
+                <ShieldAlert className="w-5 h-5" />
+              )}
               {(activeLeague.feed || []).length > 0 && (
                 <span className="absolute top-0.5 right-3 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center">
                   {(activeLeague.feed || []).length}
@@ -7270,7 +7389,11 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
               onClick={() => setActiveTab('albo')}
               className={`flex flex-col items-center py-1 rounded-xl transition ${activeTab === 'albo' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400'}`}
             >
-              <Award className="w-5 h-5" />
+              {isChristmasSeason() ? (
+                <AlboBellIcon active={activeTab === 'albo'} />
+              ) : (
+                <Award className="w-5 h-5" />
+              )}
               <span className="text-[9px] font-bold mt-1">Albo d'Oro</span>
             </button>
             {(() => {
@@ -7285,7 +7408,11 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                   onClick={() => setActiveTab('chiosco')}
                   className={`flex flex-col items-center py-1 rounded-xl relative transition ${activeTab === 'chiosco' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400'}`}
                 >
-                  <Store className="w-5 h-5" />
+                  {isChristmasSeason() ? (
+                    <ChioscoMarketIcon active={activeTab === 'chiosco'} />
+                  ) : (
+                    <Store className="w-5 h-5" />
+                  )}
                   {hasSisalAlert && (
                     <span className="w-2 h-2 rounded-full bg-red-500 absolute top-1 right-3 animate-pulse" />
                   )}
@@ -7293,7 +7420,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                 </button>
               );
             })()}
-          </div>
+          </div> 
         </nav>
 
       </div>
