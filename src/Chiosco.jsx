@@ -1564,7 +1564,7 @@ function SvuotaBoccaleArena({ opponentName, isFreePlay = false, onSaveFreeRecord
   return (
     <div
       onPointerDown={phase === 'playing' ? handleScreenTap : undefined}
-      className={`fixed inset-0 z-[220] flex flex-col items-center justify-between p-5 select-none touch-manipulation ${
+      className={`fixed inset-0 z-[220] flex flex-col items-center justify-between p-5 select-none touch-none ${
         phase === 'playing'
           ? 'bg-gradient-to-b from-amber-950/90 via-slate-950 to-black cursor-pointer'
           : 'bg-slate-950/95 backdrop-blur-md'
@@ -3941,10 +3941,14 @@ export default function Chiosco({
                                   <span className="text-[9px] font-black uppercase text-slate-400 block truncate">
                                     {ch.opponentName}
                                   </span>
-                                  {opponentMissingScore ? (
-                                    <span className="text-amber-300 font-bold text-[10px]">
-                                      {iAmOpponent ? '🎯 Tocca a te!' : '⏳ In attesa...'}
-                                    </span>
+                                  {ch.status === 'declined' ? (
+                                 <span className="text-red-400 font-black text-[10px]">
+                                   🏳️ Rifiutata
+                                 </span>
+                               ) : opponentMissingScore ? (
+                                 <span className="text-amber-300 font-bold text-[10px]">
+                                   {iAmOpponent ? '🎯 Tocca a te!' : '⏳ In attesa...'}
+                                 </span>
                                   ) : !isRevealed && !iAmOpponent ? (
                                     <span className="text-emerald-300 font-black text-[10px]">
                                       🔒 Giocato (Segreto)
