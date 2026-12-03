@@ -1908,6 +1908,10 @@ export default function App() {
   const [readNewsByLeague, setReadNewsByLeague] = useState(() => safeGetStorage('sempre_noi_read_gazzetta_map', {}));
  const [albumPhotosMap, setAlbumPhotosMap] = useState({});
   const [isLoadingAlbum, setIsLoadingAlbum] = useState(false);
+  const [varPhotosMap, setVarPhotosMap] = useState({});
+  const varPhotosFetchedRef = useRef(new Set());
+  const [albumVisibleCount, setAlbumVisibleCount] = useState(10);
+  const albumFetchedRef = useRef(new Set());
   const [showGhostLeaguesModal, setShowGhostLeaguesModal] = useState(false);
   const [beerTitle, setBeerTitle] = useState('');
   const [format, setFormat] = useState('spina50');
@@ -2014,12 +2018,54 @@ const syncVersionRef = useRef(0);
     (historyList || []).some(h => h && (h.id === beerId || h.photoId === beerId || String(h.id || '').startsWith(`pen_var_${beerId}_`)));
   const [hasSyncedCloud, setHasSyncedCloud] = useState(!cleanDbUrl);
 
+  const resolveVarPhoto = async (leagueId, beerObj) => {
+    if (!beerObj) return null;
+    if (beerObj.photoUrl) return beerObj.photoUrl;
+    if (varPhotosMap[beerObj.id]) return varPhotosMap[beerObj.id];
+    if (!cleanDbUrl || !leagueId || !beerObj.id) return null;
+    try {
+      const res = await fetch(`${cleanDbUrl}/varPhotos/${leagueId}/${beerObj.id}.json`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.photoUrl) {
+          setVarPhotosMap(prev => ({ ...prev, [beerObj.id]: data.photoUrl }));
+          return data.photoUrl;
+        }
+      }
+    } catch (e) {}
+    return null;
+  };
+
   const saveVarBeerToCloud = async (leagueId, beerObj) => {
     if (!cleanDbUrl || !leagueId || !beerObj?.id) return false;
     syncVersionRef.current += 1;
     activeWritesRef.current += 1;
     try {
-      const payload = { ...beerObj, inVarCloud: true };
+      const rawPhoto = beerObj.photoUrl || null;
+      if (rawPhoto && !varPhotosFetchedRef.current.has(beerObj.id)) {
+        let photoOk = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const pRes = await fetch(`${cleanDbUrl}/varPhotos/${leagueId}/${beerObj.id}.json`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: beerObj.id, photoUrl: rawPhoto })
+            });
+            if (pRes.ok) { photoOk = true; break; }
+          } catch (e) {}
+          if (attempt < 2) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+        }
+        if (!photoOk) return false;
+        setVarPhotosMap(prev => ({ ...prev, [beerObj.id]: rawPhoto }));
+        varPhotosFetchedRef.current.add(beerObj.id);
+      }
+
+      const payload = {
+        ...beerObj,
+        hasPhoto: Boolean(beerObj.hasPhoto || rawPhoto),
+        photoUrl: null,
+        inVarCloud: true
+      };
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await fetch(`${cleanDbUrl}/varFeed/${leagueId}/${beerObj.id}.json`, {
@@ -2044,8 +2090,20 @@ const syncVersionRef = useRef(0);
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const res = await fetch(`${cleanDbUrl}/varFeed/${leagueId}/${beerId}.json`, { method: 'DELETE' });
-          if (res.ok) return true;
+          const [res] = await Promise.all([
+            fetch(`${cleanDbUrl}/varFeed/${leagueId}/${beerId}.json`, { method: 'DELETE' }),
+            fetch(`${cleanDbUrl}/varPhotos/${leagueId}/${beerId}.json`, { method: 'DELETE' })
+          ]);
+          if (res.ok) {
+            varPhotosFetchedRef.current.delete(beerId);
+            setVarPhotosMap(prev => {
+              if (!prev[beerId]) return prev;
+              const next = { ...prev };
+              delete next[beerId];
+              return next;
+            });
+            return true;
+          }
         } catch (e) {}
         if (attempt < 2) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
       }
@@ -2272,7 +2330,7 @@ const syncVersionRef = useRef(0);
     fetchAllLeaguesFromCloud();
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') fetchAllLeaguesFromCloud();
-    }, 6000);
+    }, 10000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') fetchAllLeaguesFromCloud();
     };
@@ -2427,7 +2485,8 @@ const syncVersionRef = useRef(0);
             body: JSON.stringify({ id: targetId, deleted: true })
           }),
           fetch(`${cleanDbUrl}/varFeed/${targetId}.json`, { method: 'DELETE' }),
-          fetch(`${cleanDbUrl}/albums/${targetId}.json`, { method: 'DELETE' })
+          fetch(`${cleanDbUrl}/albums/${targetId}.json`, { method: 'DELETE' }),
+          fetch(`${cleanDbUrl}/varPhotos/${targetId}.json`, { method: 'DELETE' })
         ]);
       } catch (e) {}
     }
@@ -2561,7 +2620,74 @@ const [inspectedMemberId, setInspectedMemberId] = useState(null);
   const [albumMember, setAlbumMember] = useState(null);
   const [albumFilterMode, setAlbumFilterMode] = useState('player'); // 'player' | 'all'
   const [zoomedMemory, setZoomedMemory] = useState(null);
+// Scarica ogni foto della Sala VAR UNA SOLA VOLTA e solo quando apri la scheda Sala VAR
+  useEffect(() => {
+    if (activeTab !== 'var' || !activeLeague || !cleanDbUrl) return;
+    const feed = activeLeague.feed || [];
+    const missing = feed.filter(
+      item => item && item.id && !item.photoUrl && item.hasPhoto && !varPhotosMap[item.id] && !varPhotosFetchedRef.current.has(item.id)
+    );
+    if (missing.length === 0) return;
 
+    missing.forEach(item => {
+      varPhotosFetchedRef.current.add(item.id);
+      fetch(`${cleanDbUrl}/varPhotos/${activeLeague.id}/${item.id}.json`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (data?.photoUrl) {
+            setVarPhotosMap(prev => ({ ...prev, [item.id]: data.photoUrl }));
+          }
+        })
+        .catch(() => {
+          varPhotosFetchedRef.current.delete(item.id);
+        });
+    });
+  }, [activeTab, activeLeague?.id, activeLeague?.feed]);
+
+  // Scarica le foto dell'Album 10 alla volta e SOLO per la persona aperta (0 MB se già viste)
+  useEffect(() => {
+    if (!albumMember || !activeLeague || !cleanDbUrl) return;
+    const allWithPhotos = (activeLeague.history || []).filter(
+      h => h && (h.hasPhoto || h.photoUrl || albumPhotosMap[h.photoId || h.id])
+    );
+    const filteredMemories = albumFilterMode === 'player'
+      ? allWithPhotos.filter(h => h.playerId === albumMember.id || h.playerName?.toLowerCase() === albumMember.name?.toLowerCase())
+      : allWithPhotos.filter((h, idx, arr) => arr.findIndex(x => (x.photoId || x.id) === (h.photoId || h.id)) === idx);
+
+    const visibleSlice = filteredMemories.slice(0, albumVisibleCount);
+    const missingIds = Array.from(
+      new Set(
+        visibleSlice
+          .map(m => m.photoId || m.id)
+          .filter(pid => pid && !albumPhotosMap[pid] && !albumFetchedRef.current.has(pid))
+      )
+    );
+    if (missingIds.length === 0) return;
+
+    missingIds.forEach(pid => albumFetchedRef.current.add(pid));
+    setIsLoadingAlbum(true);
+
+    Promise.all(
+      missingIds.map(async (pid) => {
+        try {
+          const res = await fetch(`${cleanDbUrl}/albums/${activeLeague.id}/${pid}.json`);
+          if (!res.ok) return [pid, null];
+          const obj = await res.json();
+          return [pid, obj?.photoUrl || null];
+        } catch (e) {
+          albumFetchedRef.current.delete(pid);
+          return [pid, null];
+        }
+      })
+    ).then(entries => {
+      const batch = {};
+      entries.forEach(([pid, url]) => { if (url) batch[pid] = url; });
+      if (Object.keys(batch).length > 0) {
+        setAlbumPhotosMap(prev => ({ ...prev, ...batch }));
+      }
+      setIsLoadingAlbum(false);
+    });
+  }, [albumMember?.id, albumFilterMode, albumVisibleCount, activeLeague?.id, activeLeague?.history]);
   const inspectedMember = useMemo(() => {
     if (!inspectedMemberId || !activeLeague) return null;
     return (activeLeague.members || []).find(m => m.id === inspectedMemberId) || null;
@@ -2903,14 +3029,12 @@ const handleUpdateUsername = async (e) => {
   // Scarica le foto dall'archivio Cloud separato (/albums) SOLO quando si apre l'Album
   // e sposta in automatico eventuali vecchie foto pesanti fuori dalla classifica!
   const handleOpenAlbum = async (targetMember) => {
+    setAlbumVisibleCount(10);
     setAlbumMember(targetMember);
     setAlbumFilterMode('player');
     if (!activeLeague) return;
 
-    setIsLoadingAlbum(true);
     const localMap = {};
-
-    // 1. Migra in automatico eventuali foto vecchie ancora salvate dentro activeLeague.history
     let needsHistoryCleanup = false;
     (activeLeague.history || []).forEach(h => {
       if (h && h.photoUrl && String(h.photoUrl).startsWith('data:image')) {
@@ -2919,6 +3043,10 @@ const handleUpdateUsername = async (e) => {
         savePhotoToCloudAlbum(activeLeague.id, h.id, h.photoUrl);
       }
     });
+
+    if (Object.keys(localMap).length > 0) {
+      setAlbumPhotosMap(prev => ({ ...prev, ...localMap }));
+    }
 
     if (needsHistoryCleanup) {
       updateLeagueSafelyOnCloud(activeLeague.id, (freshLeague) => ({
@@ -2930,24 +3058,6 @@ const handleUpdateUsername = async (e) => {
         )
       }));
     }
-
-    // 2. Scarica tutte le Polaroid della lega dalla cartella dedicata /albums
-    if (cleanDbUrl) {
-      try {
-        const res = await fetch(`${cleanDbUrl}/albums/${activeLeague.id}.json`);
-        if (res.ok) {
-          const cloudAlbums = await res.json();
-          if (cloudAlbums && typeof cloudAlbums === 'object') {
-            Object.entries(cloudAlbums).forEach(([memId, obj]) => {
-              if (obj?.photoUrl) localMap[memId] = obj.photoUrl;
-            });
-          }
-        }
-      } catch (e) {}
-    }
-
-    setAlbumPhotosMap(prev => ({ ...prev, ...localMap }));
-    setIsLoadingAlbum(false);
   };
 
   const handleGodForceVar = async (beerItem, mode) => {
@@ -3045,7 +3155,7 @@ const handleUpdateUsername = async (e) => {
             formatLabel: freshTarget.formatLabel || '',
             abvLabel: freshTarget.abvLabel || '',
             styleLabel: freshTarget.styleLabel || '',
-            hasPhoto: Boolean(freshTarget.photoUrl),
+            hasPhoto: Boolean(freshTarget.hasPhoto || freshTarget.photoUrl),
             photoUrl: null,
             isCaptainBeer: Boolean(part.isCaptainBeer),
             points: Number((Number(part.points ?? freshTarget.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
@@ -3076,15 +3186,16 @@ const handleUpdateUsername = async (e) => {
     if (!saved || !outcome) return;
 
     const { freshTarget, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers } = outcome;
-    if (freshTarget.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, freshTarget.id);
-    extraRemovedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, b.id); });
-    extraModifiedBeers.forEach(b => saveVarBeerToCloud(activeLeagueId, b));
-
-    if (mode === 'approve' && freshTarget.photoUrl) {
-      savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, freshTarget.photoUrl).then(polaroid => {
-        setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
-      });
-    }
+    if (mode === 'approve') {
+        const photoToArchive = await resolveVarPhoto(activeLeagueId, freshTarget);
+        if (photoToArchive) {
+          const polaroid = await savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, photoToArchive);
+          setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
+        }
+      }
+      if (freshTarget.inVarCloud) await deleteVarBeerFromCloud(activeLeagueId, freshTarget.id);
+      extraRemovedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, b.id); });
+      extraModifiedBeers.forEach(b => saveVarBeerToCloud(activeLeagueId, b));
 
     showToast(
       mode === 'approve'
@@ -3929,7 +4040,7 @@ const handleSpinMission = (forcedMissionId = null) => {
             formatLabel: freshTarget.formatLabel || '',
             abvLabel: freshTarget.abvLabel || '',
             styleLabel: freshTarget.styleLabel || '',
-            hasPhoto: Boolean(freshTarget.photoUrl),
+            hasPhoto: Boolean(freshTarget.hasPhoto || freshTarget.photoUrl),
             photoUrl: null,
             isCaptainBeer: Boolean(part.isCaptainBeer),
             points: Number((Number(part.points ?? freshTarget.points) + Number(missionBonusByPlayer[part.id] || 0)).toFixed(1)),
@@ -3959,21 +4070,20 @@ const handleSpinMission = (forcedMissionId = null) => {
     if (!saved || !outcome) return;
 
     const { freshTarget, newApprovals, reached2, participants, missionUnlockedSummary, extraRemovedBeers, extraModifiedBeers } = outcome;
-    if (freshTarget.inVarCloud) {
-      if (reached2) {
-        deleteVarBeerFromCloud(activeLeagueId, beerId);
-      } else {
-        saveVarBeerToCloud(activeLeagueId, { ...freshTarget, approvals: newApprovals });
+    if (reached2) {
+      const photoToArchive = await resolveVarPhoto(activeLeagueId, freshTarget);
+      if (photoToArchive) {
+        const polaroid = await savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, photoToArchive);
+        setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
       }
+      if (freshTarget.inVarCloud) {
+        await deleteVarBeerFromCloud(activeLeagueId, beerId);
+      }
+    } else if (freshTarget.inVarCloud) {
+      saveVarBeerToCloud(activeLeagueId, { ...freshTarget, approvals: newApprovals });
     }
     extraRemovedBeers.forEach(b => { if (b.inVarCloud) deleteVarBeerFromCloud(activeLeagueId, b.id); });
     extraModifiedBeers.forEach(b => saveVarBeerToCloud(activeLeagueId, b));
-
-    if (reached2 && freshTarget.photoUrl) {
-      savePhotoToCloudAlbum(activeLeagueId, freshTarget.id, freshTarget.photoUrl).then(polaroid => {
-        setAlbumPhotosMap(prev => ({ ...prev, [freshTarget.id]: polaroid }));
-      });
-    }
 
     if (reached2) {
       showToast(
@@ -6128,7 +6238,17 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                         <div className={`relative w-full bg-slate-950 overflow-hidden select-none transition-all ${
                           varVotesList.length > 0 ? 'h-80 border-y-2 border-red-500' : 'h-80'
                         }`}>
-                          <img src={item.photoUrl} alt={item.beerName} className="w-full h-full object-cover" />
+                          {(() => {
+                            const varPhotoSrc = item.photoUrl || varPhotosMap[item.id];
+                            return varPhotoSrc ? (
+                              <img src={varPhotoSrc} alt={item.beerName} className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-500">
+                                <RefreshCw className="w-6 h-6 text-amber-400 animate-spin" />
+                                <span className="text-[10px] font-bold uppercase">Caricamento foto VAR...</span>
+                              </div>
+                            );
+                          })()}
 
                           {/* GRAFICA TV SKY SPORT / DAZN PULITA (SOLO SE VIENE CHIAMATO IL VAR!) */}
                           {varVotesList.length > 0 && (
@@ -6697,7 +6817,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
               <div className="grid grid-cols-2 gap-1.5 p-2 bg-slate-950/90 border-b border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setAlbumFilterMode('player')}
+                 onClick={() => { setAlbumFilterMode('player'); setAlbumVisibleCount(10); }}
                   className={`py-2 rounded-xl text-[10px] font-black uppercase transition ${
                     albumFilterMode === 'player'
                       ? 'bg-amber-400 text-slate-950 shadow'
@@ -6708,7 +6828,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAlbumFilterMode('all')}
+                  onClick={() => { setAlbumFilterMode('all'); setAlbumVisibleCount(10); }}
                   className={`py-2 rounded-xl text-[10px] font-black uppercase transition ${
                     albumFilterMode === 'all'
                       ? 'bg-amber-400 text-slate-950 shadow'
@@ -6729,16 +6849,7 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                     ? allWithPhotos.filter(h => h.playerId === albumMember.id || h.playerName?.toLowerCase() === albumMember.name?.toLowerCase())
                     : allWithPhotos.filter((h, idx, arr) => arr.findIndex(x => (x.photoId || x.id) === (h.photoId || h.id)) === idx);
 
-                  if (isLoadingAlbum && Object.keys(albumPhotosMap).length === 0) {
-                    return (
-                      <div className="py-12 px-4 text-center space-y-2">
-                        <RefreshCw className="w-8 h-8 text-amber-400 animate-spin mx-auto" />
-                        <p className="text-xs font-black uppercase text-amber-300">
-                          Apertura Archivio Fotografico...
-                        </p>
-                      </div>
-                    );
-                  }
+                  
 
                   if (filteredMemories.length === 0) {
                     return (
@@ -6754,57 +6865,73 @@ if (varActionInFlightRef.current.has(targetBeerId)) return;
                     );
                   }
 
-                  return (
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {filteredMemories.map(mem => {
-                        const photoSrc = albumPhotosMap[mem.photoId || mem.id] || mem.photoUrl;
-                        const fallbackDate = mem.timestampMs ? new Date(Number(mem.timestampMs)) : new Date();
-                        const displayDate = mem.dateStr || fallbackDate.toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' });
-                        const displayTime = mem.timeStr || fallbackDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+                 const visibleMemories = filteredMemories.slice(0, albumVisibleCount);
+                  const remainingCount = filteredMemories.length - visibleMemories.length;
 
-                        return (
-                          <div
-                            key={mem.id}
-                            onClick={() => photoSrc && setZoomedMemory({ ...mem, photoUrl: photoSrc, displayDate, displayTime })}
-                            className="bg-slate-950 border border-slate-800 hover:border-amber-400/70 rounded-2xl overflow-hidden shadow-lg cursor-pointer transition active:scale-95 flex flex-col text-left group"
-                          >
-                            <div className="relative h-40 w-full bg-black overflow-hidden flex items-center justify-center">
-                              {photoSrc ? (
-                                <img
-                                  src={photoSrc}
-                                  alt={mem.beerName || 'Birra'}
-                                  loading="lazy"
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                                />
-                              ) : (
-                                <span className="text-[10px] font-bold text-slate-500 animate-pulse">
-                                  Caricamento foto...
+                  return (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {visibleMemories.map(mem => {
+                          const photoSrc = albumPhotosMap[mem.photoId || mem.id] || mem.photoUrl;
+                          const fallbackDate = mem.timestampMs ? new Date(Number(mem.timestampMs)) : new Date();
+                          const displayDate = mem.dateStr || fallbackDate.toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' });
+                          const displayTime = mem.timeStr || fallbackDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+
+                          return (
+                            <div
+                              key={mem.id}
+                              onClick={() => photoSrc && setZoomedMemory({ ...mem, photoUrl: photoSrc, displayDate, displayTime })}
+                              className="bg-slate-950 border border-slate-800 hover:border-amber-400/70 rounded-2xl overflow-hidden shadow-lg cursor-pointer transition active:scale-95 flex flex-col text-left group"
+                            >
+                              <div className="relative h-40 w-full bg-black overflow-hidden flex items-center justify-center">
+                                {photoSrc ? (
+                                  <img
+                                    src={photoSrc}
+                                    alt={mem.beerName || 'Birra'}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                  />
+                                ) : (
+                                  <span className="text-[10px] font-bold text-slate-500 animate-pulse">
+                                    Caricamento foto...
+                                  </span>
+                                )}
+                                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/40" />
+                                <span className="absolute top-2 right-2 bg-amber-400 text-slate-950 text-[9px] font-black px-2 py-0.5 rounded-md shadow">
+                                  {mem.points >= 0 ? `+${mem.points}` : mem.points} pt
                                 </span>
-                              )}
-                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/40" />
-                              <span className="absolute top-2 right-2 bg-amber-400 text-slate-950 text-[9px] font-black px-2 py-0.5 rounded-md shadow">
-                                {mem.points >= 0 ? `+${mem.points}` : mem.points} pt
-                              </span>
-                              <div className="absolute bottom-1.5 left-2 right-2">
-                                <span className="text-[9px] font-mono font-bold text-amber-300 bg-slate-950/85 px-1.5 py-0.5 rounded border border-amber-400/30 inline-block">
-                                  📅 {displayDate} • {displayTime}
+                                <div className="absolute bottom-1.5 left-2 right-2">
+                                  <span className="text-[9px] font-mono font-bold text-amber-300 bg-slate-950/85 px-1.5 py-0.5 rounded border border-amber-400/30 inline-block">
+                                    📅 {displayDate} • {displayTime}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 space-y-0.5">
+                                <span className="text-[11px] font-black text-white block truncate">
+                                  {mem.beerName || 'Birra Confermata'}
+                                </span>
+                                <span className="text-[9px] font-bold text-slate-400 block truncate">
+                                  🍺 {mem.playerName} • {String(mem.formatLabel || '').split(' (')[0] || `${mem.liters || 0.5}L`}
                                 </span>
                               </div>
                             </div>
+                          );
+                        })}
+                      </div>
 
-                            <div className="p-2.5 space-y-0.5">
-                              <span className="text-[11px] font-black text-white block truncate">
-                                {mem.beerName || 'Birra Confermata'}
-                              </span>
-                              <span className="text-[9px] font-bold text-slate-400 block truncate">
-                                🍺 {mem.playerName} • {String(mem.formatLabel || '').split(' (')[0] || `${mem.liters || 0.5}L`}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      {remainingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setAlbumVisibleCount(c => c + 10)}
+                          disabled={isLoadingAlbum}
+                          className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-300 text-xs font-black uppercase transition"
+                        >
+                          {isLoadingAlbum ? '⏳ Caricamento...' : `📸 Carica altre foto (${remainingCount} rimanenti)`}
+                        </button>
+                      )}
                     </div>
-                  );
+                  ); 
                 })()}
               </div>
 
